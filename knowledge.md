@@ -495,29 +495,3 @@ project. They may not hold on another machine or with another agent.
 - The shell sandbox did not start. The first sandboxed command failed with a Landlock and
   Bubblewrap error before it ran, so the build, the suite, and the headless runner were all
   run with the sandbox off.
-- The Mistral tool (`mistral_chat`) sends one text prompt and returns text. It cannot read
-  the repository, edit a file, or run a command. In Phase 27 `mistral-5-flash` was asked to
-  review the plan and the risks; the agent read the code, wrote the change, and ran the
-  checks.
-- `mistral-5-flash` accepts no temperature but 1. Calls with `temperature` 0, 0.2, and 0.99
-  returned HTTP 400; 1 answered, and so did leaving it out. A system message is accepted.
-  `mistral-large-latest` and `mistral-small-latest` accepted 0.2. Run with 12 probe calls.
-- The limit is the output budget, not the prompt. On `mistral-5-flash` and
-  `mistral-large-latest` something uses up `max_tokens` before any visible text on all but a
-  trivial prompt. A review prompt of about 100 words returned no text at 1024 and a full
-  answer at 8192 (`mistral-5-flash`) and at 16384 (`mistral-large-latest`). A prompt of about
-  230 words returned no text at 4096 and a full 1,200-word answer at 32768.
-  `mistral-small-latest` answered the 100-word prompt at 1024. Hidden reasoning tokens that
-  count against `max_tokens` would explain this. It is not confirmed, because the tool
-  discards the usage numbers.
-- The tool hides both causes. Its server is `~/.local/share/mistral-mcp/server.mjs`, read on
-  2026-12-31. It sends `max_tokens` 4096 when the caller gives none, so a call with "default
-  settings" is capped at 4096. When the budget runs out before any text, it reports "returned
-  no text" instead of a cut-off answer. It never shows Mistral's error body, so a 400 does
-  not say that the temperature was refused. It stops a request after 120 seconds. It has no
-  limit on prompt length, and the model list gives `mistral-5-flash` a context of 1,048,576
-  tokens.
-- So for `mistral-5-flash`: leave `temperature` out, and set `max_tokens` to 8192 for a short
-  review and 32768 for a long one. A short prompt can look like the fix, but it works only
-  because its answer fits in 4096.
-- Its answers are input, not findings. It had not seen the code. 
