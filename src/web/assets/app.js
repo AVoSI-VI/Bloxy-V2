@@ -173,7 +173,8 @@ function collectAndSave() {
     } else {
       const text = element.value.trim();
       // An empty hostname means unset, so the listener's IP is used.
-      setPath(config, path, path === "admin.tls_hostname" && text === "" ? null : text);
+      const nullable = path === "admin.tls_hostname" || path === "filtering.resources_url";
+      setPath(config, path, nullable && text === "" ? null : text);
     }
   }
 
@@ -258,6 +259,7 @@ async function refreshStatus() {
     renderLists("filter-lists", status.filter_lists, "filtering");
     lastFilterLists = filterKey;
   }
+  renderResourceLibrary(status.resource_library);
 
   try {
     await checkAuth();

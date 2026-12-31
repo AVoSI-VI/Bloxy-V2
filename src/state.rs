@@ -19,6 +19,7 @@ use crate::domains::{self, DomainSet};
 use crate::error::Error;
 use crate::filter::FilterEngine;
 use crate::lists::{self, ListStatus};
+use crate::state_status::{library_status, load_library_storage, merge_errors};
 use crate::stats::Stats;
 use crate::store::Store;
 
@@ -52,13 +53,14 @@ pub struct AppState {
 pub struct ListStatuses {
     pub dns: Vec<ListStatus>,
     pub filters: Vec<ListStatus>,
+    pub resource_library: Option<ListStatus>,
 }
 
 #[derive(Debug, Clone, Copy)]
-struct RebuildPlan {
-    domains: bool,
-    filter: bool,
-    bypass: bool,
+pub(crate) struct RebuildPlan {
+    pub(crate) domains: bool,
+    pub(crate) filter: bool,
+    pub(crate) bypass: bool,
 }
 
 impl RebuildPlan {
@@ -70,19 +72,20 @@ impl RebuildPlan {
         }
     }
 
-    fn from_diff(previous: &Config, next: &Config) -> Self {
+    pub(crate) fn from_diff(previous: &Config, next: &Config) -> Self {
         Self {
             domains: previous.dns.blocklists != next.dns.blocklists
                 || previous.dns.blocked_domains != next.dns.blocked_domains
                 || previous.dns.allowed_domains != next.dns.allowed_domains,
             filter: previous.filtering.enabled != next.filtering.enabled
                 || previous.filtering.lists != next.filtering.lists
-                || previous.filtering.custom_rules != next.filtering.custom_rules,
+                || previous.filtering.custom_rules != next.filtering.custom_rules
+                || previous.filtering.resources_url != next.filtering.resources_url,
             bypass: previous.proxy.mitm_bypass != next.proxy.mitm_bypass,
         }
     }
 
-    fn any(self) -> bool {
+    pub(crate) fn any(self) -> bool {
         self.domains || self.filter || self.bypass
     }
 }
@@ -144,6 +147,7 @@ impl AppState {
             list_status: RwLock::new(ListStatuses {
                 dns: lists::statuses(store.as_ref(), &config.dns.blocklists),
                 filters: lists::statuses(store.as_ref(), &config.filtering.lists),
+                resource_library: crate::state_status::library_status(store.as_ref(), &config),
             }),
             http,
             stats: Stats::new(clock.clone(), config.limits.max_events),
@@ -215,7 +219,7 @@ impl AppState {
             .map_err(|error| Error::internal(format!("config save task panicked: {error}")))?
             .map_err(Error::from)?;
 
-        let sources = next.list_sources();
+        let cache_urls = next.cache_urls();
         let next = Arc::new(next);
         self.proxy_policy
             .set_block_private(next.proxy.block_private_networks);
@@ -225,12 +229,11 @@ impl AppState {
         *self.config.write() = next.clone();
 
         let store = self.store.clone();
-        let prune_sources = sources.clone();
-        tokio::task::spawn_blocking(move || lists::prune_cache(store.as_ref(), &prune_sources))
+        tokio::task::spawn_blocking(move || lists::prune_cache(store.as_ref(), &cache_urls))
             .await
             .map_err(|error| Error::internal(format!("cache prune task panicked: {error}")))?;
 
-        self.drop_errors_outside(&sources);
+        self.drop_errors_outside(&next);
         let plan = RebuildPlan::from_diff(&previous, &next);
         if plan.any() {
             self.rebuild(plan).await;
@@ -257,10 +260,14 @@ impl AppState {
             &policy,
         )
         .await;
+        let mut filter_sources = config.filtering.lists.clone();
+        if let Some(library) = config.library_source() {
+            filter_sources.push(library);
+        }
         let filters = lists::refresh(
             &self.http,
             self.store.clone(),
-            &config.filtering.lists,
+            &filter_sources,
             &config.limits,
             &policy,
         )
@@ -368,17 +375,28 @@ impl AppState {
 
         let enabled = config.filtering.enabled;
         let custom_rules = config.filtering.custom_rules.clone();
+        let library_url = config.filtering.resources_url.clone();
+        let store = self.store.clone();
         let built = tokio::task::spawn_blocking(move || {
-            if enabled {
-                FilterEngine::build(filter_lists, &custom_rules)
-            } else {
-                FilterEngine::empty()
+            if !enabled {
+                return (FilterEngine::empty(), None);
             }
+            let (resources, library_error) =
+                load_library_storage(store.as_ref(), library_url.as_deref());
+            (
+                FilterEngine::build(filter_lists, &custom_rules, resources),
+                library_error,
+            )
         })
         .await;
 
         match built {
-            Ok(filter) => {
+            Ok((filter, library_error)) => {
+                if let (Some(url), Some(error)) =
+                    (config.filtering.resources_url.as_ref(), library_error)
+                {
+                    self.list_errors.write().insert(url.clone(), error);
+                }
                 tracing::info!(filter_lists = filter.sources.len(), "filter engine rebuilt");
                 *self.filter.write() = Arc::new(filter);
                 #[cfg(test)]
@@ -403,11 +421,9 @@ impl AppState {
         }
     }
 
-    fn drop_errors_outside(&self, sources: &[crate::config::ListSource]) {
-        let keep: HashSet<&str> = sources.iter().map(|source| source.url.as_str()).collect();
-        self.list_errors
-            .write()
-            .retain(|url, _| keep.contains(url.as_str()));
+    fn drop_errors_outside(&self, config: &Config) {
+        let keep: HashSet<String> = config.cache_urls().into_iter().collect();
+        self.list_errors.write().retain(|url, _| keep.contains(url));
     }
 
     /// Recomputes cache metadata and merges the last refresh error of each URL.
@@ -418,7 +434,17 @@ impl AppState {
         let mut filters = lists::statuses(self.store.as_ref(), &config.filtering.lists);
         merge_errors(&mut dns, &errors);
         merge_errors(&mut filters, &errors);
-        *self.list_status.write() = ListStatuses { dns, filters };
+        let mut resource_library = library_status(self.store.as_ref(), &config);
+        if let Some(status) = resource_library.as_mut() {
+            if status.error.is_none() {
+                status.error = errors.get(&status.url).cloned();
+            }
+        }
+        *self.list_status.write() = ListStatuses {
+            dns,
+            filters,
+            resource_library,
+        };
     }
 
     #[cfg(test)]
@@ -437,56 +463,5 @@ impl AppState {
         self.rebuilds.domains.store(0, SeqCst);
         self.rebuilds.filter.store(0, SeqCst);
         self.rebuilds.bypass.store(0, SeqCst);
-    }
-}
-
-fn merge_errors(statuses: &mut [ListStatus], errors: &HashMap<String, String>) {
-    for status in statuses {
-        if status.error.is_none() {
-            status.error = errors.get(&status.url).cloned();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn for_tests_builds_state_on_the_memory_store() {
-        crate::testkit::install_crypto();
-        let state = AppState::for_tests().unwrap();
-        assert_eq!(state.store.describe(), "memory");
-        assert!(state.config().limits.max_events > 0);
-    }
-
-    #[test]
-    fn rebuild_plan_follows_the_table() {
-        let previous = Config::default();
-
-        let mut domains = previous.clone();
-        domains.dns.blocked_domains.push("ads.example".into());
-        let plan = RebuildPlan::from_diff(&previous, &domains);
-        assert!(plan.domains && !plan.filter && !plan.bypass);
-
-        let mut lists = previous.clone();
-        lists.dns.blocklists[0].enabled = false;
-        let plan = RebuildPlan::from_diff(&previous, &lists);
-        assert!(plan.domains && !plan.filter && !plan.bypass);
-
-        let mut filter = previous.clone();
-        filter.filtering.custom_rules.push("||ads.example^".into());
-        let plan = RebuildPlan::from_diff(&previous, &filter);
-        assert!(!plan.domains && plan.filter && !plan.bypass);
-
-        let mut bypass = previous.clone();
-        bypass.proxy.mitm_bypass.push("pinned.test".into());
-        let plan = RebuildPlan::from_diff(&previous, &bypass);
-        assert!(!plan.domains && !plan.filter && plan.bypass);
-
-        let mut auth = previous.clone();
-        auth.admin.auth_required = false;
-        let plan = RebuildPlan::from_diff(&previous, &auth);
-        assert!(!plan.any());
     }
 }

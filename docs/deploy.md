@@ -11,7 +11,7 @@ Default `data`, or `--data-dir`. Created on first run.
 | `config.json` | `Config`, pretty JSON; a leading UTF-8 BOM is tolerated; unknown keys rejected | process umask |
 | `admin-auth.json` | `{password_hash, api_token_hash}` | `0600` from creation; existing files are tightened at startup |
 | `ca/bloxy-ca.crt`, `ca/bloxy-ca.key` | PEM certificate and PKCS#8 key | directory `0700`, key `0600`; one file without the other is an error and bloxy does not generate a replacement CA |
-| `cache/<fnv1a64(url) as 16 hex>.txt` | cached list text; file mtime is the "updated" time | process umask |
+| `cache/<fnv1a64(url) as 16 hex>.txt` | cached list text or resource library JSON; file mtime is the "updated" time | process umask |
 
 On Windows the mode bits above have no effect. Restricting the data directory
 to the current user is Phase 21 (`icacls`). Until then, keep the directory
@@ -44,6 +44,7 @@ binary rejects unknown keys, so a downgrade needs those keys removed.
 | `filtering.cosmetic_filtering` | `true` | inject hiding CSS into HTML |
 | `filtering.lists` | five default lists | `{name, url, enabled}` |
 | `filtering.custom_rules` | `[]` | uBlock Origin / Adblock Plus syntax |
+| `filtering.resources_url` | project `resources.json` URL | resource library; `null` turns scriptlets off; field-level default so an existing `filtering` object still gets the project URL |
 | `admin.listen` | `127.0.0.1:8081` | restart to apply |
 | `admin.auth_required` | `true` | field-level default so an existing `admin` object does not turn auth off |
 | `admin.tls_enabled` | `false` | restart to apply |
@@ -117,3 +118,4 @@ These are compile-time constants, not `config.json` keys.
 | `RECOMPRESS_MIN_BYTES` | `1024` | `src/config/limits.rs` |
 | `BROTLI_QUALITY` | `4` | `src/config/limits.rs` |
 | `GZIP_LEVEL` | `6` | `src/config/limits.rs` |
+| `MIN_RESOURCES` | `50` | `src/config/limits.rs` |

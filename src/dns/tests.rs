@@ -43,6 +43,7 @@ async fn boot_dns(configure: impl FnOnce(&mut Config)) -> DnsServer {
     {
         list.enabled = false;
     }
+    config.filtering.resources_url = None;
     configure(&mut config);
     store.save_config(&config).unwrap();
     let state = AppState::create_for_tests(store).unwrap();

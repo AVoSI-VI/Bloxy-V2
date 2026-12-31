@@ -100,3 +100,34 @@ bottom.
   Josh in a form: CNAME uncloaking, and AdGuard extended-CSS operators the adblock parser
   rejects. Not checked: every item newly listed as unconfirmed under **Third-party
   behaviour**; how many rules of each new kind the default lists hold; memory per profile.
+- 2026-12-31: Plan split. Nothing built or run, and no code changed. Josh asked for
+  `refactor.md` to follow the current `EXTMPLT.md`, which keeps facts, quirks and pitfalls in
+  `knowledge.md` beside the plan, and for that file to be filled from what `refactor.md` held.
+  Read `EXTMPLT.md`, `refactor.md`, this file, `scripts/check-lines.sh`, and the files of
+  Phases 0, 5, 6 and 7 in `history/`. Created `knowledge.md` from the template and moved
+  **Third-party behaviour** out of **Implementation notes** into it, as a section of its own.
+  Checked with a script against `HEAD`: its 166 lines are in `knowledge.md` unchanged and in
+  order, and the only other lines that left `refactor.md` are the 32 that were reworded, its
+  heading among them. Stayed in `refactor.md`, because phases are written against them: the
+  other subsections of **Implementation notes**, with **Test seams** and **Configuration**;
+  the findings tables; and **Gaps**. Changed in `refactor.md`: a paragraph on `knowledge.md`
+  in the preamble; a rule that facts, quirks and pitfalls go there; a **Decisions** row
+  (`request 2026-12-31`); a row in the repository layout; a pointer paragraph under
+  **Implementation notes**, whose heading lost "(things you would otherwise rediscover)"; the
+  `unverified` row of **Gaps**; the first step of Phases 9, 10, 14 and 18, which now name the
+  file; the close-out step of Phases 8 to 21; the example phase and the archive line; and the
+  definition of done. Files in `history/` were not edited; where they name **Third-party
+  behaviour**, the pointer paragraph says where it is. `refactor.md` held nothing for
+  **Measuring and testing**, **Pitfalls**, **Hand-check notes** and **Tooling on this
+  machine** outside the invariants that stay in it. Josh was asked and chose to have them
+  filled from the progress logs of Phases 0 to 7, so those four sections hold what the logs
+  say that still applies, each entry with its phase. Read in the source to check them:
+  `Cargo.toml` (no tokio `test-util`; serde `rc`), `Cargo.lock` (`http` 1.5.0), the log
+  strings in `src/state.rs`, the two `include_str!` tests, `src/web/tests/hardening.rs`, and
+  `wc -l` of the files named. `scripts/check-lines.sh` ran clean. Not done: two items under
+  "From knowledge of the libraries" in **Third-party behaviour** (`Authority::host()`, and
+  adblock's calls after the upgrade) were confirmed in Phases 6 and 7 and still stand in that
+  list as written, because the section was moved unchanged; **Measuring and testing** says so
+  for the first. `scripts/check-lines.sh` was not changed: it scans no file in the repository
+  root, so `knowledge.md` is not counted, but its skip list does not name the file.
+  `README.md` does not mention `knowledge.md`.

@@ -181,9 +181,10 @@
           </label>
           <p class="hint">
             Requires interception. HTML pages are buffered so generic hiding
-            rules can match class and id names in the served markup. Procedural
-            rules and scriptlets are not applied yet. Rewritten pages are
-            compressed again with Brotli or gzip when the browser accepts them.
+            rules can match class and id names in the served markup. Scriptlets
+            run when a resource library is loaded. Procedural rules are not
+            applied yet. Rewritten pages are compressed again with Brotli or
+            gzip when the browser accepts them.
           </p>
         </div>
 
@@ -207,6 +208,23 @@
           <input type="url" id="add-filter-list-url" placeholder="https://..." />
           <button type="submit">Add list</button>
         </form>
+
+        <h2>Resource library</h2>
+        <div class="field">
+          <label for="resources-url">Resource library URL</label>
+          <input
+            type="url"
+            id="resources-url"
+            data-config="filtering.resources_url"
+            placeholder="https://..."
+          />
+          <p class="hint" id="resource-library-status"></p>
+          <p class="hint">
+            The library is uBlock Origin's code. Scriptlets from it run in every
+            intercepted page that a list targets. Clear the field to turn
+            scriptlets off.
+          </p>
+        </div>
 
         <h2>Custom rules</h2>
         <div class="field">

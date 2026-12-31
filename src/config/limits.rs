@@ -49,6 +49,11 @@ pub const RECOMPRESS_MIN_BYTES: usize = 1024;
 pub const BROTLI_QUALITY: u32 = 4;
 /// Gzip level used when recompressing a rewritten page.
 pub const GZIP_LEVEL: u32 = 6;
+/// Fewest entries a resource library may hold before it is treated as broken.
+pub const MIN_RESOURCES: usize = 50;
+/// Default download URL of the published resource library.
+pub const DEFAULT_RESOURCES_URL: &str =
+    "https://github.com/AVoSI-VI/Bloxy-V2/releases/download/resources/resources.json";
 
 pub const DEFAULT_LIST_FETCH_CONCURRENCY: usize = 6;
 pub const DEFAULT_LIST_FETCH_TIMEOUT_SECS: u64 = 60;

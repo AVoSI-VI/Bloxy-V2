@@ -12,7 +12,6 @@ pub(super) struct InjectedBlock<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum BlockKind {
     Style,
-    #[allow(dead_code)]
     Script,
 }
 
@@ -247,6 +246,26 @@ mod tests {
             .collect();
         assert_eq!(values.len(), 2);
         assert!(values.iter().all(|value| value.contains(&hash())));
+    }
+
+    #[test]
+    fn script_block_gets_its_own_hash() {
+        let script = b"bloxyMain(\"2\")";
+        let mut headers = headers_with("script-src 'self'");
+        amend_headers(
+            &mut headers,
+            &[InjectedBlock {
+                kind: BlockKind::Script,
+                contents: script,
+            }],
+        );
+        let policy = headers
+            .get(CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(policy.contains(&hash_source(script)), "{policy}");
+        assert!(policy.contains("script-src"), "{policy}");
     }
 
     #[test]

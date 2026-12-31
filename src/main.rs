@@ -12,6 +12,9 @@ mod lists;
 mod net_guard;
 mod proxy;
 mod state;
+mod state_status;
+#[cfg(test)]
+mod state_tests;
 mod stats;
 mod store;
 #[cfg(test)]
@@ -26,7 +29,7 @@ use clap::Parser;
 
 use crate::clock::SystemClock;
 use crate::state::AppState;
-use crate::store::FsStore;
+use crate::store::{FsStore, Store};
 
 #[derive(Debug, Parser)]
 #[command(name = "bloxy", version, about, long_about = None)]
@@ -50,6 +53,10 @@ struct Args {
     /// Generate a new API token, print it once, and exit.
     #[arg(long)]
     new_api_token: bool,
+
+    /// Store a resource library file under `filtering.resources_url`.
+    #[arg(long, value_name = "FILE")]
+    import_resources: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -81,6 +88,9 @@ fn main() -> Result<()> {
 
 async fn run(args: Args) -> Result<()> {
     let store = Arc::new(FsStore::open(args.data_dir)?);
+    if let Some(path) = args.import_resources.as_ref() {
+        import_resources(store.as_ref(), path)?;
+    }
     let state = AppState::new(store, Arc::new(SystemClock)).await?;
     let config = state.config();
 
@@ -100,6 +110,14 @@ async fn run(args: Args) -> Result<()> {
             "no lists are cached yet; start with --update-lists or use \
              \"Update all lists now\" in the admin interface"
         );
+    }
+    if let Some(url) = state.config().filtering.resources_url.as_deref() {
+        if !lists::is_cached(state.store.as_ref(), url) {
+            tracing::warn!(
+                "no resource library is cached yet; start with --update-lists, \
+                 --import-resources, or use \"Update all lists now\" in the admin interface"
+            );
+        }
     }
 
     let mut tasks = tokio::task::JoinSet::new();
@@ -186,6 +204,18 @@ fn warn_about_admin_auth(state: &AppState) {
 
 fn labelled(service: &'static str, result: Result<()>) -> Result<()> {
     result.with_context(|| format!("the {service} service failed"))
+}
+
+fn import_resources(store: &FsStore, path: &std::path::Path) -> Result<()> {
+    let config = store.load_config()?.unwrap_or_default();
+    let Some(url) = config.filtering.resources_url.as_deref() else {
+        anyhow::bail!("filtering.resources_url is null; set a URL before importing a library");
+    };
+    let bytes =
+        crate::store::read_file(path).with_context(|| format!("reading {}", path.display()))?;
+    lists::import_library(store, url, &bytes)?;
+    tracing::info!(path = %path.display(), bytes = bytes.len(), "resource library imported");
+    Ok(())
 }
 
 fn has_any_cached_list(state: &Arc<AppState>) -> bool {

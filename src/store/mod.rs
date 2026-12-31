@@ -12,7 +12,7 @@ use crate::auth::Credentials;
 use crate::config::Config;
 use crate::error::StoreError;
 
-pub use fs::FsStore;
+pub use fs::{read_file, FsStore};
 #[cfg(test)]
 pub use mem::MemStore;
 

@@ -131,14 +131,21 @@ pub async fn inject(
     parts.headers.remove(ACCEPT_RANGES);
     weaken_etag(&mut parts.headers);
     apply_coding(&mut parts.headers, rewritten.coding, rewritten.body.len());
+    let mut blocks = Vec::new();
     if !rewritten.css.is_empty() {
-        amend_headers(
-            &mut parts.headers,
-            &[InjectedBlock {
-                kind: BlockKind::Style,
-                contents: rewritten.css.as_bytes(),
-            }],
-        );
+        blocks.push(InjectedBlock {
+            kind: BlockKind::Style,
+            contents: rewritten.css.as_bytes(),
+        });
+    }
+    if !rewritten.script.is_empty() {
+        blocks.push(InjectedBlock {
+            kind: BlockKind::Script,
+            contents: rewritten.script.as_bytes(),
+        });
+    }
+    if !blocks.is_empty() {
+        amend_headers(&mut parts.headers, &blocks);
     }
 
     Ok(Response::from_parts(
@@ -214,6 +221,7 @@ fn restore_or_decode(
 struct Rewritten {
     body: Vec<u8>,
     css: String,
+    script: String,
     coding: Coding,
 }
 
@@ -229,14 +237,15 @@ fn rewrite_bytes(
     let names = collect(&decoded);
     let payload = engine.cosmetic_payload(url, &names)?;
     let snippet = build_snippet(&payload);
-    if snippet.is_empty() {
+    if snippet.bytes.is_empty() {
         return None;
     }
-    let spliced = splice(&decoded, &snippet);
+    let spliced = splice(&decoded, &snippet.bytes);
     let (body, coding) = recompress(spliced, client_encoding);
     Some(Rewritten {
         body,
         css: payload.css,
+        script: snippet.script,
         coding,
     })
 }

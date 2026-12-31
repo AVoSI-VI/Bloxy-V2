@@ -25,6 +25,7 @@ fn authed_router() -> (std::sync::Arc<crate::store::MemStore>, axum::Router, Str
         {
             list.enabled = false;
         }
+        config.filtering.resources_url = None;
         crate::store::Store::save_config(store, &config).unwrap();
     });
     (store, app, token)
@@ -309,6 +310,23 @@ async fn error_codes_match_the_contract() {
         .unwrap();
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(json(limited).await["error"]["code"], "rate.limited");
+}
+
+#[tokio::test]
+async fn status_includes_resource_library() {
+    let (_dir, app, token) = authed_router();
+    let response = app
+        .oneshot(with_header(
+            get("/api/v1/status"),
+            header::AUTHORIZATION,
+            &format!("Bearer {token}"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert!(body.get("resource_library").is_some());
+    assert!(body["resource_library"].is_null());
 }
 
 #[test]

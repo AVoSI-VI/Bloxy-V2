@@ -202,3 +202,17 @@ async function refreshEvents() {
     body.append(row);
   }
 }
+
+function renderResourceLibrary(status) {
+  const element = $("resource-library-status");
+  if (!element) return;
+  if (!status) {
+    element.textContent = "Scriptlets are off.";
+    return;
+  }
+  const size = formatBytes(status.bytes);
+  const updated = formatWhen(status.updated);
+  element.textContent = status.error
+    ? `${size}, updated ${updated}: ${status.error}`
+    : `${size}, updated ${updated}`;
+}

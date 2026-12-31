@@ -1,6 +1,11 @@
 use crate::filter::CosmeticPayload;
 
-pub(super) fn build_snippet(payload: &CosmeticPayload) -> Vec<u8> {
+pub(super) struct Snippet {
+    pub bytes: Vec<u8>,
+    pub script: String,
+}
+
+pub(super) fn build_snippet(payload: &CosmeticPayload) -> Snippet {
     let mut snippet = Vec::new();
 
     if !payload.css.is_empty() {
@@ -9,19 +14,46 @@ pub(super) fn build_snippet(payload: &CosmeticPayload) -> Vec<u8> {
         snippet.extend_from_slice(b"</style>");
     }
 
-    let script = payload.script.trim();
-    // A scriptlet containing a closing script tag or `<!--` would terminate
-    // the block early or swallow the rest of the page.
-    if !script.is_empty()
-        && !script.to_ascii_lowercase().contains("</script")
-        && !script.contains("<!--")
-    {
+    let script = escape_script(payload.script.trim());
+    if !script.is_empty() {
         snippet.extend_from_slice(b"<script id=\"bloxy-scriptlets\">");
         snippet.extend_from_slice(script.as_bytes());
         snippet.extend_from_slice(b"</script>");
     }
 
-    snippet
+    Snippet {
+        bytes: snippet,
+        script,
+    }
+}
+
+/// Writes the `<` of `<!--`, `<script` and `</script` as `\x3C` so the script
+/// cannot close its own element. The replacement is valid in JavaScript
+/// strings, template literals and regular expressions.
+fn escape_script(script: &str) -> String {
+    let mut out = String::with_capacity(script.len());
+    let mut rest = script;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if starts_ignore_ascii_case(tail, "<!--")
+            || starts_ignore_ascii_case(tail, "<script")
+            || starts_ignore_ascii_case(tail, "</script")
+        {
+            out.push_str("\\x3C");
+            rest = &tail[1..];
+        } else {
+            out.push('<');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn starts_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
 /// Inserts `snippet` as early in the document as is valid: immediately after
@@ -203,7 +235,7 @@ mod tests {
     #[test]
     fn inserts_after_the_head_tag() {
         let html = b"<!doctype html><html><head><title>x</title></head><body></body></html>";
-        let out = splice(html, &build_snippet(&payload()));
+        let out = splice(html, &build_snippet(&payload()).bytes);
         let text = String::from_utf8(out).unwrap();
 
         assert!(text.contains("<head><style id=\"bloxy-cosmetic\">"));
@@ -214,14 +246,14 @@ mod tests {
     #[test]
     fn falls_back_to_the_html_tag() {
         let html = b"<html><body>no head</body></html>";
-        let text = String::from_utf8(splice(html, &build_snippet(&payload()))).unwrap();
+        let text = String::from_utf8(splice(html, &build_snippet(&payload()).bytes)).unwrap();
         assert!(text.starts_with("<html><style"));
     }
 
     #[test]
     fn falls_back_to_the_start_of_the_document() {
         let html = b"just a fragment";
-        let text = String::from_utf8(splice(html, &build_snippet(&payload()))).unwrap();
+        let text = String::from_utf8(splice(html, &build_snippet(&payload()).bytes)).unwrap();
         assert!(text.starts_with("<style"));
         assert!(text.ends_with("just a fragment"));
     }
@@ -229,35 +261,42 @@ mod tests {
     #[test]
     fn tag_matching_is_case_insensitive() {
         let html = b"<HTML><HEAD></HEAD></HTML>";
-        let text = String::from_utf8(splice(html, &build_snippet(&payload()))).unwrap();
+        let text = String::from_utf8(splice(html, &build_snippet(&payload()).bytes)).unwrap();
         assert!(text.starts_with("<HTML><HEAD><style"));
     }
 
     #[test]
     fn header_comment_and_quoted_gt_do_not_attract_the_snippet() {
         let html = b"<html><header title=\"a>b\"></header><!-- <head> --><head></head></html>";
-        let text = String::from_utf8(splice(html, &build_snippet(&payload()))).unwrap();
+        let text = String::from_utf8(splice(html, &build_snippet(&payload()).bytes)).unwrap();
         assert!(text.contains("<head><style id=\"bloxy-cosmetic\">"));
         assert!(!text.contains("<header title=\"a>b\"><style"));
     }
 
     #[test]
-    fn drops_scriptlets_that_would_escape_the_script_block() {
+    fn escapes_scriptlets_that_would_close_the_script_block() {
         let hostile = CosmeticPayload {
             css: String::new(),
-            script: "</script><img src=x onerror=alert(1)>".into(),
+            script: "var x = \"</script><img src=x onerror=alert(1)>\";".into(),
         };
-        let snippet = String::from_utf8(build_snippet(&hostile)).unwrap();
-        assert!(snippet.is_empty());
+        let snippet = build_snippet(&hostile);
+        let text = String::from_utf8(snippet.bytes).unwrap();
+        assert!(text.starts_with("<script id=\"bloxy-scriptlets\">"));
+        assert!(text.ends_with("</script>"));
+        assert!(snippet.script.contains("\\x3C/script>"));
+        assert!(!snippet.script.to_ascii_lowercase().contains("</script"));
+        assert_eq!(text.matches("</script>").count(), 1);
     }
 
     #[test]
-    fn drops_scriptlets_containing_html_comments() {
+    fn escapes_scriptlets_containing_html_comments() {
         let hostile = CosmeticPayload {
             css: String::new(),
             script: "foo<!--bar".into(),
         };
-        assert!(build_snippet(&hostile).is_empty());
+        let snippet = build_snippet(&hostile);
+        assert_eq!(snippet.script, "foo\\x3C!--bar");
+        assert!(!snippet.bytes.is_empty());
     }
 
     #[test]
@@ -266,7 +305,7 @@ mod tests {
             css: ".ok{display:none !important;}".into(),
             script: String::new(),
         };
-        let snippet = String::from_utf8(build_snippet(&hostile)).unwrap();
+        let snippet = String::from_utf8(build_snippet(&hostile).bytes).unwrap();
         assert!(snippet.contains(".ok{display:none !important;}"));
     }
 
@@ -293,7 +332,7 @@ mod tests {
     #[test]
     fn non_utf8_bytes_survive_injection() {
         let html = b"<html><head></head><body>\x93hi\x94</body></html>";
-        let out = splice(html, &build_snippet(&payload()));
+        let out = splice(html, &build_snippet(&payload()).bytes);
         assert!(out.windows(2).any(|w| w == [0x93, b'h']));
     }
 }

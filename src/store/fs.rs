@@ -66,6 +66,12 @@ impl Paths {
     }
 }
 
+/// Reads a file the operator named on the command line. The only `std::fs`
+/// read outside the store's own paths.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, StoreError> {
+    fs::read(path).map_err(Into::into)
+}
+
 /// Disk-backed [`Store`].
 pub struct FsStore {
     paths: Paths,

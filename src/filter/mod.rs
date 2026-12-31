@@ -3,13 +3,16 @@
 
 mod cosmetic;
 mod request_type;
+mod resources;
 
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
+use adblock::resources::InMemoryResourceStorage;
 use adblock::Engine;
 
 pub use cosmetic::{CosmeticPayload, PageNames};
 pub use request_type::request_type_for;
+pub use resources::load_library;
 
 /// What the proxy should do with a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +37,11 @@ pub struct FilterEngine {
 impl FilterEngine {
     /// Compiles `lists` (raw filter list text, paired with a display name) plus
     /// any freeform `custom_rules` into a matching engine.
-    pub fn build(lists: Vec<(String, String)>, custom_rules: &[String]) -> Self {
+    pub fn build(
+        lists: Vec<(String, String)>,
+        custom_rules: &[String],
+        resources: Option<InMemoryResourceStorage>,
+    ) -> Self {
         // Debug mode keeps the original rule text so the UI can explain why a
         // request was blocked.
         let mut set = FilterSet::new(true);
@@ -50,10 +57,12 @@ impl FilterEngine {
             sources.push(format!("custom ({} rules)", custom_rules.len()));
         }
 
-        Self {
-            engine: Engine::new_with_filter_set(set),
-            sources,
+        let mut engine = Engine::new_with_filter_set(set);
+        if let Some(resources) = resources {
+            engine.use_resource_storage(resources);
         }
+
+        Self { engine, sources }
     }
 
     pub fn empty() -> Self {
@@ -107,7 +116,11 @@ mod tests {
 
     #[test]
     fn blocks_a_matching_network_rule() {
-        let engine = FilterEngine::build(vec![("test".into(), "||ads.example.com^\n".into())], &[]);
+        let engine = FilterEngine::build(
+            vec![("test".into(), "||ads.example.com^\n".into())],
+            &[],
+            None,
+        );
 
         let decision = engine.check(
             "https://ads.example.com/banner.png",
@@ -134,6 +147,7 @@ mod tests {
                 "||ads.example.com^\n@@||ads.example.com/allowed.png\n".into(),
             )],
             &[],
+            None,
         );
 
         assert!(matches!(
@@ -158,7 +172,7 @@ mod tests {
 
     #[test]
     fn custom_rules_are_applied() {
-        let engine = FilterEngine::build(Vec::new(), &["||tracker.test^".to_string()]);
+        let engine = FilterEngine::build(Vec::new(), &["||tracker.test^".to_string()], None);
         assert!(matches!(
             engine.check(
                 "https://tracker.test/pixel.gif",
@@ -172,7 +186,11 @@ mod tests {
 
     #[test]
     fn invalid_referer_still_matches_network_rules() {
-        let engine = FilterEngine::build(vec![("test".into(), "||ads.example.com^\n".into())], &[]);
+        let engine = FilterEngine::build(
+            vec![("test".into(), "||ads.example.com^\n".into())],
+            &[],
+            None,
+        );
         assert!(matches!(
             engine.check(
                 "https://ads.example.com/banner.png",
@@ -186,7 +204,11 @@ mod tests {
 
     #[test]
     fn unparseable_urls_are_allowed() {
-        let engine = FilterEngine::build(vec![("test".into(), "||ads.example.com^\n".into())], &[]);
+        let engine = FilterEngine::build(
+            vec![("test".into(), "||ads.example.com^\n".into())],
+            &[],
+            None,
+        );
         assert_eq!(
             engine.check("not a url", "https://news.example/", "image", "GET"),
             Decision::Allow

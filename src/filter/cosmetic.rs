@@ -71,6 +71,7 @@ mod tests {
         let engine = FilterEngine::build(
             vec![("test".into(), "example.com##.ad-banner\n".into())],
             &[],
+            None,
         );
         let payload = engine
             .cosmetic_payload("https://example.com/page", &PageNames::default())
@@ -82,7 +83,7 @@ mod tests {
     /// P12: a generic class rule must hide that class when the page contains it.
     #[test]
     fn generic_class_rule_hides_a_matching_page() {
-        let engine = FilterEngine::build(vec![("test".into(), "##.ad-banner\n".into())], &[]);
+        let engine = FilterEngine::build(vec![("test".into(), "##.ad-banner\n".into())], &[], None);
         let payload = engine
             .cosmetic_payload("https://example.com/page", &names(&["ad-banner"], &[]))
             .expect("generic class rule should yield a stylesheet");
@@ -95,7 +96,11 @@ mod tests {
 
     #[test]
     fn generic_class_rule_matches_an_ip_literal_page() {
-        let engine = FilterEngine::build(vec![("test".into(), "##.bloxy-test-ad\n".into())], &[]);
+        let engine = FilterEngine::build(
+            vec![("test".into(), "##.bloxy-test-ad\n".into())],
+            &[],
+            None,
+        );
         let payload = engine
             .cosmetic_payload(
                 "http://192.168.9.168:18087/",
@@ -107,7 +112,7 @@ mod tests {
 
     #[test]
     fn generic_class_rule_skips_a_page_without_the_class() {
-        let engine = FilterEngine::build(vec![("test".into(), "##.ad-banner\n".into())], &[]);
+        let engine = FilterEngine::build(vec![("test".into(), "##.ad-banner\n".into())], &[], None);
         assert!(engine
             .cosmetic_payload("https://example.com/page", &names(&["content"], &[]))
             .is_none());
@@ -123,6 +128,7 @@ mod tests {
                 "example.com##div:has-text(Ad)\nexample.com##.banner\n".into(),
             )],
             &[],
+            None,
         );
         let payload = engine
             .cosmetic_payload("https://example.com/", &PageNames::default())
@@ -147,6 +153,7 @@ mod tests {
                 "example.com##.ok\nexample.com##.bad<style\n".into(),
             )],
             &[],
+            None,
         );
         let payload = engine
             .cosmetic_payload("https://example.com/page", &PageNames::default())
@@ -163,6 +170,7 @@ mod tests {
                 "##.ad-banner\nexample.com#@#.ad-banner\n".into(),
             )],
             &[],
+            None,
         );
         let page = names(&["ad-banner"], &[]);
         assert!(engine
@@ -182,6 +190,7 @@ mod tests {
                 "##.ad-banner\nexample.com##.site-ad\n@@||example.com^$generichide\n".into(),
             )],
             &[],
+            None,
         );
         let payload = engine
             .cosmetic_payload(
@@ -201,6 +210,7 @@ mod tests {
                 "example.com##.one\nexample.com##.two\n".into(),
             )],
             &[],
+            None,
         );
         let payload = engine
             .cosmetic_payload("https://example.com/", &PageNames::default())

@@ -25,6 +25,7 @@ fn disable_lists(config: &mut Config) {
     {
         list.enabled = false;
     }
+    config.filtering.resources_url = None;
 }
 
 fn authed() -> (

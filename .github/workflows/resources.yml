@@ -1,0 +1,54 @@
+name: Resources
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: build and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve uBlock Origin release
+        id: ublock
+        run: |
+          set -euo pipefail
+          tag=$(curl -fsSL https://api.github.com/repos/gorhill/uBlock/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          git clone --depth 1 --branch "$tag" https://github.com/gorhill/uBlock.git /tmp/uBlock
+
+      - name: Build library
+        run: node tools/resources/build.mjs /tmp/uBlock /tmp/bloxy-resources
+
+      - name: Load library through bloxy
+        env:
+          BLOXY_RESOURCES_FILE: /tmp/bloxy-resources/resources.json
+        run: cargo test --locked filter::resources::tests::published_library_loads_when_env_set -- --exact
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(/tmp/bloxy-resources/resources.json /tmp/bloxy-resources/resources.meta.json /tmp/bloxy-resources/LICENSE.txt)
+          if gh release view resources >/dev/null 2>&1; then
+            gh release upload resources "${files[@]}" --clobber
+          else
+            gh release create resources "${files[@]}" --title "resources" --notes "uBlock Origin resource library for bloxy. Built from ${{ steps.ublock.outputs.tag }}."
+          fi

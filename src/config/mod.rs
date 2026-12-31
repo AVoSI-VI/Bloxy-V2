@@ -113,6 +113,10 @@ pub struct FilteringConfig {
     pub lists: Vec<ListSource>,
     /// Extra rules in uBlock Origin / Adblock Plus syntax.
     pub custom_rules: Vec<String>,
+    /// Resource library URL. Field-level default so an existing `filtering`
+    /// object still gets the project URL. `null` turns scriptlets off.
+    #[serde(default = "default_resources_url")]
+    pub resources_url: Option<String>,
 }
 
 impl Default for FilteringConfig {
@@ -148,8 +152,13 @@ impl Default for FilteringConfig {
                 },
             ],
             custom_rules: Vec::new(),
+            resources_url: default_resources_url(),
         }
     }
+}
+
+fn default_resources_url() -> Option<String> {
+    Some(DEFAULT_RESOURCES_URL.to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +227,28 @@ impl Config {
             .cloned()
             .collect()
     }
+
+    /// URLs whose cache files must be kept: every list, plus the library.
+    pub fn cache_urls(&self) -> Vec<String> {
+        let mut urls: Vec<String> = self
+            .list_sources()
+            .into_iter()
+            .map(|source| source.url)
+            .collect();
+        if let Some(url) = &self.filtering.resources_url {
+            urls.push(url.clone());
+        }
+        urls
+    }
+
+    /// Synthetic list source used to download and report the resource library.
+    pub fn library_source(&self) -> Option<ListSource> {
+        self.filtering.resources_url.as_ref().map(|url| ListSource {
+            name: "Resource library".into(),
+            url: url.clone(),
+            enabled: true,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -235,11 +266,26 @@ mod tests {
         let loaded = Config::parse("{}").unwrap();
         assert_eq!(loaded.proxy.listen, Config::default().proxy.listen);
         assert!(loaded.filtering.enabled);
+        assert_eq!(
+            loaded.filtering.resources_url.as_deref(),
+            Some(DEFAULT_RESOURCES_URL)
+        );
         assert!(loaded.admin.auth_required);
         assert!(!loaded.admin.tls_enabled);
         assert!(loaded.admin.tls_hostname.is_none());
         assert!(loaded.admin.allowed_hosts.is_empty());
         assert_eq!(loaded.limits, LimitsConfig::default());
+    }
+
+    #[test]
+    fn filtering_defaults_hold_when_the_section_already_exists() {
+        let loaded = Config::parse("{\"filtering\":{\"enabled\":true}}").unwrap();
+        assert_eq!(
+            loaded.filtering.resources_url.as_deref(),
+            Some(DEFAULT_RESOURCES_URL)
+        );
+        let off = Config::parse("{\"filtering\":{\"resources_url\":null}}").unwrap();
+        assert!(off.filtering.resources_url.is_none());
     }
 
     #[test]

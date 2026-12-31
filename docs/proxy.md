@@ -41,9 +41,11 @@ Origin responses have hop-by-hop headers and `Alt-Svc` removed. Only a
 `206` pass through. Every eligible HTML document is buffered while cosmetic
 filtering is on, because generic rules depend on names in the body. A
 `<style id="bloxy-cosmetic">` block is spliced in after `<head>` when there
-is at least one selector to hide. If a `Content-Security-Policy` would block
-that inline style, the SHA-256 hash of the style contents is added to the
-governing directive. A rewritten HTML response loses `Transfer-Encoding`,
+is at least one selector to hide. When a resource library is loaded and a
+`+js(...)` rule matches, `<script id="bloxy-scriptlets">` follows the style.
+The `<` of `<!--`, `<script` and `</script` in that script is written as
+`\x3C`. If a `Content-Security-Policy` would block an injected block, the
+SHA-256 hash of that block's contents is added to the governing directive. A rewritten HTML response loses `Transfer-Encoding`,
 gains a new `Content-Length`, gets a weak `ETag`, drops `Accept-Ranges`,
 and is compressed again with Brotli or gzip when the client accepts that
 coding. `Accept-Encoding` is added to `Vary`. If nothing needs injecting,

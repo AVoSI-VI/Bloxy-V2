@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0 to 7 are done and are recorded in `history/`. The open work is Phase 8 under
-**Phases**. Read **Resource library** under **Architecture** before starting
+Phases 0 to 8 are done and are recorded in `history/`. The open work is Phase 9 under
+**Phases**. Read **List directives and trust** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -28,6 +28,13 @@ other item the plan had left out.
 exists, the **Interface contract** section here is. When code and this file disagree, trust the
 code and fix this file.
 
+`knowledge.md` holds what you would otherwise rediscover: confirmed facts about the adblock
+crate, uBlock Origin, AdGuard, the other libraries and browsers; how to measure and test; and
+the pitfalls and quirks met so far. Read its **Pitfalls** and **Measuring and testing** before
+your first phase, and its other sections when a phase points at them. Add what a phase teaches
+you to it in that phase's commit. It was split out of this file on 2026-12-31, when
+**Third-party behaviour** moved there.
+
 Status legend used below: `[ ]` not started, `[~]` in progress, `[x]` done. Update the boxes as
 you go and add a dated line to the **Progress log** at the bottom. When a phase is done, move
 its section and its log entries to `history/` as the last rule below says.
@@ -38,8 +45,8 @@ its section and its log entries to `history/` as the last rule below says.
   split it in the same phase until every resulting file is under 500 lines. A file that a phase
   touches and that is already at 500 lines or more is split in that phase before anything is
   added to it. The planned sizes in **Line budget** keep each file well below that.
-  `scripts/check-lines.sh` fails at 1000 and warns at 500. `refactor.md`, `EXTMPLT.md`,
-  `Cargo.lock` and `target/` are not counted.
+  `scripts/check-lines.sh` fails at 1000 and warns at 500. `refactor.md`, `knowledge.md`,
+  `EXTMPLT.md`, `Cargo.lock` and `target/` are not counted.
 - Order of operations for every change: **reuse** an existing function or module, else
   **refactor** one so it can be reused, else add new code. Each phase names the seams it must
   reuse. A second copy of a helper is a defect: fold it into the first before the phase commits.
@@ -86,6 +93,11 @@ its section and its log entries to `history/` as the last rule below says.
   out to be unworkable, stop and ask Josh.
 - No secret, credential, private key, local state file, or downloaded list is committed.
   `/data` and `/target` stay in `.gitignore`.
+- Facts, quirks, and pitfalls go in `knowledge.md`, not in this file. A phase that confirms
+  how something works, hits a trap, or finds a sequence a later phase would have to work out
+  again adds it there in its own commit, with the date and how it is known (read, built, run,
+  or seen). An entry that stops being true is corrected or removed. Decisions, designs, rules,
+  recipes, and tunables stay here.
 - When a phase is done, its section and its **Progress log** entries move to one file in
   `history/` in that phase's commit, and the phase keeps one row in the table under **Phases**.
   An entry that belongs to no phase goes to `history/plan-log.md`. A file in `history/` is a
@@ -104,17 +116,20 @@ ad blocking keeps pace with current filter lists, said the code base may grow fo
 the answer added as Phases 8 to 13. Added later still on 2026-12-30: Josh put HTML filters and
 `$replace` in scope and said he is to be asked before anything is left out. He was then asked
 about every exclusion the plan contained; what he put in scope is Phases 14 to 21 and what he
-left out is listed under **Gaps**.
+left out is listed under **Gaps**. Added on 2026-12-31: Josh asked for this file to follow the
+current `EXTMPLT.md`, which keeps facts, quirks and pitfalls apart from the plan, and for a
+`knowledge.md` filled from what this file held. That run was documentation only as well.
 
 Source column: `request` is stated in Josh's request or in the plan he approved on 2026-12-30,
 `asked` is Josh's answer to a planning question on 2026-12-30, `default` was chosen by the
 planner without asking. `request 2026-11-05` rows were settled in the earlier admin
-authentication work (`AUTH.md`) and still hold. Josh may change a `default` row; an
-implementing agent may not.
+authentication work (`AUTH.md`) and still hold. A date after a source is the day of that
+request or answer. Josh may change a `default` row; an implementing agent may not.
 
 | Topic | Decision | Source |
 | --- | --- | --- |
 | plan file | The plan lives in `refactor.md` and follows `EXTMPLT.md`. Finished phases go to `history/`. | request |
+| knowledge file | Facts about third-party code, how to measure and test, pitfalls and hand-check notes live in `knowledge.md`, beside this file, as `EXTMPLT.md` describes. A phase adds what it learned in its own commit. Rules, invariants, recipes and **Configuration** stay here. | request 2026-12-31 |
 | language and runtime | Rust 2021, `rust-version = "1.85"`, tokio multi-thread runtime, one binary named `bloxy`. No library target is added. | default |
 | admin API paths | Every JSON route moves under `/api/v1`. The old `/api/*` paths are removed with no aliases and answer `404 route.not_found`. `GET /api/v1/healthz` is added. Static assets and `/ca.crt` keep their paths. | asked |
 | error envelope | Every admin API error is `{"error": {"code": "...", "message": "..."}}`, produced by one error type in `src/error.rs`. The web interface branches on `code`, never on `message`. | asked |
@@ -220,6 +235,7 @@ Repository layout at the end of Phase 21. Paths marked new do not exist yet.
 | `scripts/` | `check-lines.sh` (new) | |
 | `docs/` | `api.md`, `deploy.md`, `proxy.md`, `dns.md`, `filtering.md` (new) | `api.md` |
 | `history/` | finished phases, one file each; `plan-log.md`; `auth-plan.md` (new) | `plan-log.md` |
+| `knowledge.md` | confirmed facts about third-party code, measuring and testing how-tos, pitfalls, and hand-check notes | **Pitfalls** |
 | `.github/` | `workflows/ci.yml`, `workflows/resources.yml`, `dependabot.yml` (new); `workflows/release.yml` | `workflows/ci.yml` |
 
 Modules at the end of Phase 21:
@@ -282,10 +298,10 @@ Shapes and limits:
 - `Config`: the structure in `src/config/mod.rs`. Unknown keys are rejected. It must pass
   `Config::validate` (rules under **Implementation notes**).
 - `Status`: `{version, uptime_seconds, counters, blocked_domains, allowed_domains,
-  filter_sources, dns_lists, filter_lists, ca_fingerprint, ca_cached_hosts, config}`. Phase 8
-  adds `resource_library`, a `ListStatus` or `null`, and from then on
-  `POST /api/v1/lists/refresh` also downloads the library. Phase 13 adds `coverage`, the
-  totals of the report.
+  filter_sources, dns_lists, filter_lists, resource_library, ca_fingerprint, ca_cached_hosts,
+  config}`. `resource_library` is a `ListStatus` or `null`. `POST /api/v1/lists/refresh` also
+  downloads the library and returns `resource_library`. Phase 13 adds `coverage`, the totals
+  of the report.
 - `ListStatus`: `{name, url, enabled, bytes, updated, error}`; Phase 9 adds `trusted` and
   Phase 12 adds `next_update`. `Event`: `{time, source, action, client, target, reason}`;
   `target` is cut at 512 bytes and `reason` at 256.
@@ -1219,22 +1235,29 @@ command fails, bloxy logs a warning that names the directory and goes on, as it 
 ## Status
 
 ```
-date|2026-12-30
-repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (read from .git/config; visibility not checked)
+date|2026-12-31
+repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (public, checked 2026-12-31)
 toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc 1.98.1, cargo 1.98.1
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.14 (features embedded-domain-resolver, full-regex-handling, css-validation), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4, base64 0.22, serde rc; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.14.0, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
-suite|cargo test --locked (215 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3, 4, 5, 6 and 7 done|8 (resource library and scriptlets) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules and scriptlets from a resource library, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (225 passed on 2026-12-31); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4, 5, 6, 7 and 8 done|9 (list directives and trust) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
 dependency changes of the plan are in the `dependencies` row of **Decisions**. After the
 Phase 0 splits, no source file is over the 500-line target.
 
-## Implementation notes (things you would otherwise rediscover)
+## Implementation notes
+
+Verified facts about third-party code, how to measure and test, and pitfalls are in
+`knowledge.md`. **Third-party behaviour**, which was a subsection here until 2026-12-31, is
+there now, word for word. When this file or a file in `history/` names **Third-party
+behaviour**, **Pitfalls**, **Measuring and testing**, or another section listed at the top of
+`knowledge.md` in bold, read it there. What stays here is what the phases are written against:
+the invariants and rules below, **Test seams**, and **Configuration**.
 
 ### Hosts, domains, and list identity
 
@@ -1313,175 +1336,6 @@ with `auth_required` on and no password is valid; that is the locked state, not 
   because a real scriptlet may hold those sequences inside a string.
 - `CertAuthority::server_config_for` is resolved once for the admin listener at startup. Leaf
   certificates are valid 365 days and backdated 24 hours; the cache entry lives 24 hours.
-
-### Third-party behaviour
-
-Seen in this repository's code and comments, not re-tested on 2026-12-30:
-
-- `#[serde(default)]` on a struct fills a missing `bool` with `false`. `admin.auth_required`
-  and `ListSource.enabled` therefore carry a field-level `default_true`. New fields that must
-  default to something other than the type default need the same.
-- `reqwest` is built with `rustls-no-provider`; `main` installs the `ring` provider for the
-  whole process. Tests must install it too (`testkit::install_crypto`).
-- `hyper-util` needs its `server` and `service` features for `TowerToHyperService`.
-
-Confirmed on 2026-12-30 against adblock 0.14.0 (the version in `Cargo.lock` after Phase 7)
-and exercised by tests in that phase:
-
-- `Engine::url_cosmetic_resources` returns `UrlSpecificResources { hide_selectors,
-  procedural_actions, exceptions, injected_script, generichide }`. Its documentation says the
-  page's classes and ids must then be passed to `Engine::hidden_class_id_selectors(classes,
-  ids, &exceptions)` to obtain the generic rules, unless `generichide` is true. The source
-  (`src/cosmetic_filter_cache.rs`) shows that `hide_selectors` already holds, besides the
-  site's own rules, the generic rules that do not start with a class or an id.
-- Scriptlets and `$redirect` need resources supplied through `Engine::use_resources`.
-  `Resource { name, aliases, kind, content, dependencies, permission }` implements
-  `Deserialize`.
-- `Engine::get_csp_directives(&request)` returns the policy text for `$csp` rules, joined by
-  commas when several rules match. Bloxy does not call it today.
-- `Request::new` still exists. A non-empty source URL that cannot be parsed now returns
-  `SourceHostnameParseError`; 0.13 treated that as an empty source. Bloxy retries with an
-  empty source.
-- `css-validation` is on. Procedural selectors leave `hide_selectors` and arrive in
-  `procedural_actions`. Six rules of the five default lists were rejected as invalid CSS.
-- EasyList contains `@@://192.168.$generichide` and similar local-network exceptions, so
-  generic rules do not apply on those addresses.
-
-Confirmed on 2026-12-30 by reading sources on GitHub and crates.io; nothing was run:
-
-- adblock at tag `v0.13.3`, `src/resources/resource_assembler.rs`: the crate's own scriptlet
-  assembler is `#[deprecated]` and reads only the text format uBlock Origin used before commit
-  `18a84d2819d49444fc31c5350677ecc5b2ec73c6` (2023-03-24). Its doc comment says the newer
-  format should be turned into `Resource`s with JavaScript code. This is why the plan does not
-  use the `resource-assembler` feature.
-- adblock `v0.13.3`, `src/lists.rs`: a line that starts with `!` is never a rule, so list
-  directives are invisible to the engine. `ParseOptions` has `format`, `rule_types` and
-  `permissions`. `read_list_metadata` reads `Title`, `Homepage`, `Expires` (1 hour to 14 days)
-  and `Redirect` from the first 1024 characters of a list. `parse_filter(line, debug, opts)`
-  is public and returns what was wrong with a line.
-- adblock `v0.13.3`, `src/resources/resource_storage.rs`:
-  `InMemoryResourceStorage::from_resources` drops a resource it cannot add without saying so;
-  `add_resource` returns the reason (a name or alias already taken, bad base64, dependencies
-  on a type that cannot have them). Bloxy's loader and the workflow's check count failures
-  with `add_resource`.
-- crates.io: adblock 0.14.0 was published on 2026-12-22, after 0.13.4 to 0.13.11. Its feature
-  list is the same as 0.13.3's. What else it changes was not read.
-- Brave's `brave-core-crx-packager`, `lib/adBlockRustUtils.js` on `master`: it imports
-  `builtinScriptlets` from uBlock Origin's `src/js/resources/scriptlets.js` and writes each
-  entry as name, aliases, `kind: {mime: 'application/javascript'}`, base64 of
-  `fn.toString()`, and dependencies, after checking that every dependency exists. It also
-  carries a table of `!#if` tokens and a preprocessing function, which shows that evaluating
-  directives is the embedder's job.
-- uBlock Origin on `master`: `src/js/resources/` holds `scriptlets.js` and about thirty
-  module files. `src/js/redirect-resources.js` is a module whose default export is a `Map`;
-  one entry has `requiresTrust: true` and one has `params`.
-- uBlock Origin's `filters.txt` as served on 2026-12-30 (last modified 2026-12-28,
-  `Expires: 5 days`), first 40 KB only: it has `!#if` blocks on `cap_html_filtering`,
-  `env_mobile`, `env_chromium`, `env_firefox` and `ext_ubol`, several with `!#else`; rules
-  using `trusted-replace-xhr-response`, `trusted-rpfr`, `json-prune-fetch-response`, `rmnt`
-  and `rpnt`; `redirect=` and `redirect-rule=` options; procedural rules with `:has-text`,
-  `:upward`, `:xpath`, `:matches-css-before`, `:matches-path`, `:matches-attr`, `:remove()`
-  and `:style()`; HTML filters (`##^script:has-text(...)`) and `replace=` rules; and a rule
-  with `denyallow=`.
-- adblock `v0.13.3`, `src/filters/cosmetic.rs`: a rule whose body starts with `^` fails with
-  `HtmlFilteringUnsupported`; `#%#` and `#$#` fail with `UnsupportedSyntax`; a line starting
-  with `[` fails with `LocationModifiersUnsupported`; a hostname that is a regular expression
-  is ignored; a generic exception (`#@#` without a host) is an error; `#?#` is accepted and
-  ABP names are translated. Without the `css-validation` feature `validate_css_selector`
-  returns its input unchanged as one `CssSelector`. With it, selectors are parsed with
-  `cssparser` and `selectors`, and these procedural operators are recognised: `has-text`,
-  `matches-attr`, `matches-css`, `matches-css-before`, `matches-css-after`, `matches-path`,
-  `min-text-length`, `upward`, `xpath`. Actions are `remove`, `style`, `remove-attr` and
-  `remove-class`, and are parsed with or without the feature. Operators and actions serialise
-  as `{"type": "<kebab-case name>", "arg": "..."}`.
-- adblock `v0.13.3`, `src/filters/abstract_network.rs`: the options it knows are `domain`
-  (`from`), `to`, `badfilter`, `important`, `match-case`, `third-party` (`3p`), `first-party`
-  (`1p`), `tag`, `redirect` (`rewrite`), `redirect-rule`, `csp`, `removeparam`, `generichide`
-  (`ghide`), `document` (`doc`), the content types, `all` and `method`. Any other option makes
-  the whole rule fail with `UnrecognisedOption`. `removeparam` accepts only a value of
-  letters, digits, `_` and `-`. Regular-expression entries of `domain=` are filtered out.
-  `csp` together with a content type is an error.
-- adblock `v0.13.3`, `src/filters/network.rs`: the trait that matches one parsed rule against
-  a request, `NetworkMatchable`, is `pub(crate)`. There is no public way to ask whether one
-  rule matches.
-- uBlock Origin on `master`, `src/js/traffic.js`: a response body is filtered only for `GET`
-  and `POST`, not for fonts, images, media or WebSockets, not when `Content-Disposition` is
-  other than `inline` (scripts excepted), only for `text/*` and a fixed set of other media
-  types, and only up to 10 MiB. `replace=` runs before HTML filtering. A `replace=` value is
-  of type `text`, `json` or `jsonl`. HTML filtering parses the text with `DOMParser`, removes
-  nodes, and writes back the doctype and `documentElement.outerHTML`; the result is encoded
-  in the charset it came in. `responseheader()` and `permissions=` apply to documents and
-  frames; `header=` is not applied to the top-level document; `inline-script` and
-  `inline-font` are realised as `Content-Security-Policy` headers.
-- uBlock Origin on `master`, `src/js/html-filtering.js`: the operators it runs are `has`,
-  `has-text`, `if`, `if-not`, `min-text-length`, `not`, `nth-ancestor`, `spath`, `upward`,
-  `xpath` and `content`; others are logged as unsupported. Only exceptions may be global.
-  `has-text` with a plain string is case-insensitive.
-- docs.rs: `scraper` 0.29.0 wraps html5ever and `selectors`, and removes nodes through
-  `HtmlTreeSink::remove_from_parent`. `lol_html` 3.0.3 was considered for HTML filters and not
-  chosen: its selectors have no `:has()`, no sibling combinators, and an element cannot be
-  removed on the strength of its text. hyper-util 0.1.23 has `server::graceful`.
-- AdGuard's Scriptlets repository, `README.md` on `master`: the package ships
-  `dist/scriptlets.corelibs.json` (`{version, scriptlets: [{names, scriptlet}]}`, the function
-  as text, names including `ubo-` and `abp-` aliases) and `dist/redirects.json`.
-
-From knowledge of the libraries, not confirmed against the pinned versions. Each is confirmed
-by a test at the start of the phase that depends on it:
-
-- `http::uri::Authority::host()` returns an IPv6 literal with its brackets (Phase 6, `P5`).
-- Confirmed on 2026-12-30 against hyper 1.11.1: `header_read_timeout` needs
-  `hyper_util::rt::TokioTimer`. A client that sent half a request line was disconnected after
-  `limits.admin_header_timeout_secs`. Phase 6 still confirms the same for the proxy listener.
-- Confirmed on 2026-12-30 against reqwest 0.13.1: `dns_resolver` is not called for a URL whose
-  host is an IP literal. `Response::chunk()` is available without an extra feature (Phases 2 and 5).
-- Confirmed on 2026-12-30 on this Linux machine: a TCP socket connected to `127.0.0.1`, `::1`
-  and `192.168.9.168` reports the same IP as its local and peer address. CI still runs the
-  same test on macOS and Windows.
-- tokio's blocking pool grows to 512 threads by default, and axum's `Json` extractor stops at
-  2 MiB by default (Phase 3, `S4`).
-- Browsers (Phase 7; checked by hand in a browser, since a unit test cannot show it): a CSS
-  rule whose selector list holds one unparseable selector is discarded whole; a directive that
-  contains a nonce or hash source ignores `'unsafe-inline'`; `'none'` counts only when it is
-  the directive's only source; a `<meta http-equiv>` policy does not apply to elements parsed
-  before it.
-- adblock's newest release still has every call this plan names, with the same meaning
-  (Phase 7, step 1, straight after the upgrade).
-- The library format (Phase 8): the JSON form of `kind` and `permission`; that adblock
-  resolves the `dependencies` of a function-style scriptlet when every entry is declared
-  `application/javascript`; that such a scriptlet plus a rule's arguments comes out as a call.
-- uBlock Origin's importable modules run under Node without a browser, as they do in Brave's
-  packager, and GitHub's `releases/latest` for `gorhill/uBlock` names the newest stable tag
-  (Phase 8).
-- How a permission mask is constructed for `ParseOptions`; what uBlock Origin does with an
-  `!#if` token it does not know and with an `!#include` inside an included file; and whether
-  the five default filter lists contain `!#include` lines (Phase 9).
-- The form of `BlockerResult.redirect`: a `data:` URL or something else (Phase 10).
-- Browsers (Phase 11; by hand): `insertRule` on the sheet of a `<style>` element that a policy
-  allowed by hash is itself allowed; a `<script type="application/json">` block is not subject
-  to `script-src`.
-- adblock's `$csp` handling as a carrier (Phase 14): that `get_csp_directives` returns every
-  matching rule's value and not only the first; that `@@...$csp` and `@@...$csp=value` except
-  all and one; that an arbitrary token is accepted as the value; that `method=`, `domain=`,
-  `to=` and party options are honoured for such rules.
-- `scraper`: that its selectors accept `:has()` with relative selectors, and that
-  `Html::html()` writes the doctype. An XPath 1.0 crate that can be fed a tree built from
-  html5ever's (`sxd-xpath` with `sxd-document` is the first to try). `fancy-regex`: that it
-  has a backtrack limit (Phase 14).
-- The grammar of uBlock Origin's `replace=`, `uritransform=`, `urlskip=`, `header=` and
-  `permissions=` values and of its JSON path, the header names `responseheader()` accepts,
-  and which of these need a trusted list (Phases 14 and 15).
-- The calling convention of AdGuard's scriptlet functions in `scriptlets.corelibs.json`, the
-  package's licence, and AdGuard's grammar for each modifier in scope (Phases 16 and 19).
-- hyper and hyper-util (Phases 18 and 21): that the automatic server builder serves HTTP/1.1
-  and HTTP/2 on one acceptor and supports upgrades on both; that extended `CONNECT` can be
-  enabled on the server and sent by the client; that `GracefulShutdown` can watch
-  connections from that builder.
-- hickory-proto 0.26 (Phases 19 and 20): its types for SVCB and HTTPS parameters, and for
-  the record types `$dnsrewrite` can produce.
-- Windows (Phase 21): the `icacls` arguments that leave exactly the current user with full
-  control, on the `windows-latest` CI image.
-- moka's `entry_count` lags behind inserts, so "Certificates minted" in the interface can be
-  briefly stale.
 
 ### Algorithms and failure handling
 
@@ -1591,24 +1445,26 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 7. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-31 after Phase 8. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/state.rs` | 492 |
-| `src/web/assets/index.html` | 457 |
+| `src/web/assets/index.html` | 475 |
+| `src/state.rs` | 467 |
 | `src/net_guard.rs` | 433 |
 | `src/web/assets/style.css` | 408 |
+| `src/web/assets/app.js` | 383 |
 | `src/proxy/tests_hardening.rs` | 381 |
-| `src/web/assets/app.js` | 381 |
 | `history/auth-plan.md` | 375 |
 | `src/auth/mod.rs` | 368 |
-| `src/store/fs.rs` | 357 |
-| `src/web/tests/config.rs` | 354 |
-| `src/web/tests/contract.rs` | 324 |
-| `src/config/validate.rs` | 321 |
+| `src/store/fs.rs` | 363 |
+| `src/web/tests/config.rs` | 355 |
+| `src/web/tests/contract.rs` | 342 |
+| `src/proxy/rewrite/splice.rs` | 338 |
+| `src/config/validate.rs` | 333 |
+| `src/config/mod.rs` | 329 |
 | `src/auth/lockout.rs` | 303 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
@@ -1676,20 +1532,20 @@ Not decisions. Each is a limit of standing between the browser and the network.
 
 | area | what to know |
 | --- | --- |
-| filtering until the phases land | Scriptlets, list directives, trusted scriptlets, `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 8 to 16. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. |
+| filtering until the phases land | List directives, trusted scriptlets, `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 9 to 16. Scriptlets work from Phase 8 when a library is cached. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. |
 | open mode | With `auth_required` off, session-only routes answer `403`, so the password and token are managed with the command-line flags. |
 | re-serialised pages | A page an HTML filter applies to is parsed and written out again, as uBlock Origin does. Markup a browser would repair is repaired by bloxy first. |
 | memory | Each browser profile in use has its own engines, built in debug mode so a blocked event can name its rule. `limits.max_profiles` bounds how many exist. |
 | side engines | Rules bloxy matches itself ride on adblock's `$csp` matching. If a later adblock release changes that, Phase 14's fallback applies and matching gets slower. |
 | library without review | The default resource library changes weekly to what uBlock Origin and AdGuard released, and its code runs in every intercepted page. The workflow's checks and the coverage ceilings are the gate; an installation can host a fixed copy. |
-| library hosting | The default URL works only if `AVoSI-VI/Bloxy-V2` is public, which was not checked, and other people's installations would depend on this repository's release. |
+| library hosting | `AVoSI-VI/Bloxy-V2` is public (checked 2026-12-31). The default URL still 404s until the `resources` release is published. Other people's installations would depend on this repository's release. |
 | Node in CI | Building the library and testing the runtime need Node, a second toolchain beside Rust. The binary itself needs none. |
 | event log | A blocked event keeps the full URL, query string included, in memory and shows it in the interface. The log is bounded and behind the admin gate. |
 | session lookup | The session token is looked up in a hash map, not compared in constant time. It is 256 random bits. |
 | live credentials | `AuthState::credentials()` re-reads the store at most once a second, so a password set from the command line can take up to a second to be accepted. In-process API writers swap immediately. A command-line write and an API write at the same moment are last-write-wins at the file. |
 | admin Host check | `/api/*` accepts an IP literal, `localhost`, `admin.tls_hostname` and `admin.allowed_hosts`. A browser that opens the interface as `http://nas.local:8081` needs that name in `admin.allowed_hosts`. |
 | edited DNS answers | An HTTPS or SVCB answer with `h3` removed no longer matches its DNSSEC signature. A client that validates signatures itself rejects it; `dns.strip_http3_hints` turns the edit off. |
-| `unverified` | Every item under "From knowledge of the libraries" in **Third-party behaviour**. Each is confirmed in the phase that first depends on it. Phase 0 measured the test, `rustfmt` and `clippy` baseline. |
+| `unverified` | Every item under "From knowledge of the libraries" in **Third-party behaviour** in `knowledge.md`. Each is confirmed in the phase that first depends on it, which writes what it found there. Phase 0 measured the test, `rustfmt` and `clippy` baseline. |
 | DNS local upstreams | Loopback DNS upstreams stay allowed so a local resolver still works. The proxy and list downloader still refuse loopback. | asked 2026-12-30 |
 | first allowed address | `net_guard::connect` dials the first allowed resolved address and does not try the rest if that connect fails. | design |
 
@@ -1704,10 +1560,11 @@ already in one of the lists above, belongs here.
 | --- | --- | --- | --- |
 | uBlock Origin's CNAME uncloaking: testing a request against the rules again under the name its host is an alias for | planning, 2026-12-30 | Bloxy has a resolver, so it could look up the alias and ask the engine a second time. Not part of any phase. | before Phase 15 is committed |
 | AdGuard extended-CSS operators the adblock parser rejects, `:matches-property()` among them | planning, 2026-12-30 | An operator of ours in the in-page runtime, and a way around adblock's parser for those rules. How many rules use them is measured in Phase 16. | before Phase 16 is committed |
+| Generic `##+js(...)` scriptlet rules | Phase 8, 2026-12-31 | adblock 0.14 rejects them as `GenericScriptInject`. The five default lists held 0 such rules and 2732 host-scoped `+js(...)` rules. A side table of our own would be needed for a generic custom rule. | before Phase 8 is committed |
 
 ## Phases
 
-Phases 0 to 7 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0 to 8 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1720,6 +1577,7 @@ section as it was worked and its progress log.
 | 5 | destination policy and DNS | `history/phase-05-net-guard-dns.md` |
 | 6 | proxy hardening, rewriter, and connection reuse | `history/phase-06-proxy-hardening.md` |
 | 7 | generic cosmetic rules, page policy, and compression | `history/phase-07-generic-cosmetic.md` |
+| 8 | resource library and scriptlets | `history/phase-08-resource-library.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1737,47 +1595,6 @@ before Phase 1; that is a change to this plan and goes through him.
 Phases 7 to 17 make filtering keep pace with current lists. Read the design sections from
 **Cosmetic filtering** to **Browser profiles and the page of a request** under
 **Architecture** before starting any of them; each phase names the one it implements.
-
-Phase 8 gives the engine a resource library built from uBlock Origin's current code, so that
-`+js(...)` rules inject scriptlets. It builds on the list downloader (Phases 2 and 5), the
-`Store` list cache (Phase 1), and the filter split and policy hashes of Phase 7. The design is
-in **Resource library** under **Architecture**. It adds `tools/` and a workflow, and touches
-`src/filter/`, `src/lists.rs`, `src/state.rs`, `src/main.rs`, `src/proxy/rewrite/` and the web
-interface.
-
-### Phase 8: resource library and scriptlets `[ ]`
-
-Files: new `tools/resources/build.mjs`, `.github/workflows/resources.yml`,
-`src/filter/resources.rs`; changed `src/filter/mod.rs`, `src/filter/cosmetic.rs`,
-`src/lists.rs`, `src/state.rs`, `src/main.rs`, `src/store/fs.rs`, `src/config/mod.rs`,
-`src/config/limits.rs`, `src/config/validate.rs`, `src/proxy/rewrite/splice.rs`,
-`src/proxy/rewrite/csp.rs`, `src/web/api.rs`, `src/web/assets/index.html`,
-`src/web/assets/app.js`, `src/web/assets/panels.js`, `src/web/tests/contract.rs`,
-`scripts/check-lines.sh`, `docs/api.md`, `docs/filtering.md`, `docs/deploy.md`,
-`docs/proxy.md`, `README.md`.
-
-Reuse: `lists::fetch_one` and `lists::refresh` with their cap and destination policy, and
-`Store::write_list`, `read_list` and `list_meta`, for the library (no new `Store` method);
-`ListStatus` for its status; the rebuild table of Phase 2; `build_snippet`; the hash function
-in `csp.rs` for the script block; the `data-config` binding and the empty-means-unset handling
-that `admin.tls_hostname` already has in `collectAndSave`. No new dependency in the binary.
-Node is needed to run the builder.
-
-1. `[ ]` Confirm the format before writing anything lasting. Check out uBlock Origin's latest release tag in a scratch directory, write a first cut of the builder, and in a throwaway Rust test give each entry of its output to `InMemoryResourceStorage::add_resource`. Record how many entries were accepted and why any were refused, the JSON form of `kind` and `permission` that adblock accepts, and whether `example.com##+js(set-constant, a, true)` then yields a script holding the scriptlet's function, its dependencies and a call with the rule's arguments. If dependencies do not resolve, try the function MIME type for the entries whose names end in `.fn` and record what worked. Stop and tell Josh only if no form works.
-2. `[ ]` `tools/resources/build.mjs` as designed, with `MIN_RESOURCES` and the three refusals. `scripts/check-lines.sh` also scans `tools`, skipping `node_modules` and `package-lock.json`.
-3. `[ ]` `src/filter/resources.rs` (`P13`): parse the library with `serde_json`, add entries one by one so refused ones are counted and named, apply `MIN_RESOURCES`. `FilterEngine::build` takes the result and calls `Engine::use_resources`. A failure becomes the library's status error and the engine is built without resources.
-4. `[ ]` `filtering.resources_url` in the config: optional, with a field-level serde default of the project URL (a struct-level default would leave it unset), validated like a list URL. The file is fetched by `refresh_lists`, kept by `prune_lists`, and reported as `Status.resource_library`; the key joins the filter-engine row of the rebuild table. With no cached copy the engine is built without resources and startup logs the same hint it logs for missing lists.
-5. `[ ]` `--import-resources <FILE>` in `src/main.rs`, reading the file through a helper in `src/store/fs.rs` and storing it under the configured URL.
-6. `[ ]` Script embedding (`P13`): `build_snippet` emits `<script id="bloxy-scriptlets">` with the escaping of step 4 of **Cosmetic filtering**, and the two refusals for scripts are removed (the `</script` one that exists today and the `<!--` one added in Phase 6). The refusals for selectors stay. `csp.rs` receives the script block.
-7. `[ ]` A Rust test that runs only when `BLOXY_RESOURCES_FILE` is set: it loads that file through `resources.rs`, requires that no entry is refused, and requires a script for each of a fixed set of rules (`set-constant`, `abort-on-property-read`, `json-prune`, `no-fetch-if`, `remove-node-text`) and no script for a `trusted-` scriptlet, which needs the trust of Phase 9.
-8. `[ ]` `.github/workflows/resources.yml` as designed: weekly and on demand; resolve the tag; build; run the test of step 7; upload the three files to the release `resources`. Run it once by hand and confirm that the default URL downloads without signing in. If it does not, because the repository is private, stop and ask Josh where the file should live.
-9. `[ ]` Interface: a "Resource library URL" field on the Filter lists tab bound to `filtering.resources_url`, with its status (size, updated, error) beside it and a hint that it is uBlock Origin's code, that it runs in every intercepted page, and that clearing the field turns scriptlets off.
-10. `[ ]` Tests, with a small hand-written library as fixture (two scriptlets of ours, one depending on the other): a rule yields a script with both; a file that is not JSON, and one with too few entries, are reported as the library's error and the engine still builds; a config without the key gets the project URL and a config with `null` gets no scriptlets; a script containing `</script>` inside a string is embedded, escaped, and the element still ends where it should; the script block gets its policy hash; `--import-resources` with a good and with a bad file; a contract test for `Status.resource_library`.
-11. `[ ]` Measure: with the published library and the five default lists, count the `+js(...)` rules and how many name a scriptlet or alias the library has. Record both numbers; they are the first figures for the ceilings of Phase 13.
-12. `[ ]` Documentation: `docs/filtering.md` (the library, where it comes from, its licence, how to build one locally, how to host a fixed copy); `docs/deploy.md` (the key and constant); `docs/api.md` (the `Status` field and the flag); `docs/proxy.md` (the script block); `README.md` (scriptlets are now on, what that means, how to turn them off); update **Gaps**, **Configuration** and **Interface contract** here.
-13. `[ ]` Check by hand: build a library locally and start bloxy with `--import-resources`; in a browser that trusts the CA, load a page that a default-list `+js(...)` rule targets and confirm `<script id="bloxy-scriptlets">` is present and the console shows no syntax error; load a site with a strict `Content-Security-Policy` and confirm no violation for the script block; clear the URL field, reload, and confirm the block is gone. After the workflow's first run, start on a fresh data directory, press "Update all lists now", and confirm the library shows a size and no error. Record the sites used and what was seen.
-14. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-08-resource-library.md` and add one row to the table under **Phases**.
-15. `[ ]` Commit: `filter: scriptlets from a resource library built from uBlock Origin`.
 
 Phase 9 makes bloxy read lists the way uBlock Origin does: it evaluates `!#if` blocks, follows
 `!#include`, and lets the admin mark lists as trusted. It builds on the downloader (Phases 2
@@ -1798,7 +1615,7 @@ include; the rebuild table (a changed `trusted` flag rebuilds the filter engine)
 rows that `renderLists` already draws, for the checkbox. No new dependency, `Store` method or
 route.
 
-1. `[ ]` Confirm first, and write what was found into **Third-party behaviour**: read uBlock Origin's preprocessor for what it does with an unknown token, with an `!#include` inside an included file, and which operators an `!#if` expression may hold; download the five default filter lists and record which tokens and how many `!#include` lines each has; find how adblock builds a permission mask for `ParseOptions`. Where uBlock Origin behaves differently from **List directives and trust**, follow uBlock Origin and correct that section.
+1. `[ ]` Confirm first, and write what was found into **Third-party behaviour** in `knowledge.md`: read uBlock Origin's preprocessor for what it does with an unknown token, with an `!#include` inside an included file, and which operators an `!#if` expression may hold; download the five default filter lists and record which tokens and how many `!#include` lines each has; find how adblock builds a permission mask for `ParseOptions`. Where uBlock Origin behaves differently from **List directives and trust**, follow uBlock Origin and correct that section.
 2. `[ ]` `src/filter/preprocess.rs` (`P15`): the evaluator as designed, a pure function from list text to kept text plus the tokens it did not know.
 3. `[ ]` Engine build (`P15`): every filter list and the custom rules pass through it before `add_filter_list`; unknown tokens are kept with the build result for Phase 13 and logged once per list.
 4. `[ ]` Includes (`P15`) in `lists::fetch_one`, with the rules and limits of the design; the cache holds the spliced text.
@@ -1807,7 +1624,7 @@ route.
 7. `[ ]` Tests: a table of directive cases (plain, negated, `&&`, `||`, parentheses, `!#else`, nested blocks, an unknown token, an `!#endif` with nothing open, a block left open); a list with `!#if env_firefox` A `!#else` B `!#endif` loads B only; includes: same directory accepted, another host refused, a parent directory refused, a nested include not followed, a failed include keeps the list and is reported, the count cap; a restricted scriptlet yields a script from a trusted list and from the custom rules and none from an untrusted list; a config entry without `trusted` is trusted when its URL is one of the three uBlock Origin lists and not otherwise; an explicit `false` on such a list is kept.
 8. `[ ]` Documentation: `docs/filtering.md` (the token table, the include rule, trust); `docs/deploy.md`; `docs/api.md` (`ListStatus.trusted`); `README.md` (an upgrade note saying that the uBlock Origin lists are trusted and how to change that); update **Gaps** and **Configuration** here.
 9. `[ ]` Check by hand: refresh the default lists and read in the log how many lines directives removed from each; put a custom rule between `!#if false` and `!#endif` and confirm it is not applied; on a site whose uBlock Origin rules use a `trusted-` scriptlet, confirm the scriptlet is in the page when the list is ticked as trusted and absent when it is not. Record the site and what was seen.
-10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-09-list-directives.md` and add one row to the table under **Phases**.
+10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-09-list-directives.md` and add one row to the table under **Phases**.
 11. `[ ]` Commit: `filter: evaluate list directives, follow includes, and mark trusted lists`.
 
 Phase 10 makes the proxy act on two more results the engine already computes: replacements
@@ -1826,14 +1643,14 @@ Reuse: `Decision` and `FilterEngine::check`; `proxy::body::full_body`; `Stats::r
 headers are cleaned, for the added policy header. No new dependency, config key, `Store`
 method or route.
 
-1. `[ ]` Confirm first, with tests against the fixture library: what `BlockerResult.redirect` holds for `||example.com/ads.js$script,redirect=noop.js`, for a `redirect-rule=` that stands alone and one that accompanies a block, and for an exception; and what `get_csp_directives` returns for one rule, for two, and for an exception. Record it in **Third-party behaviour**.
+1. `[ ]` Confirm first, with tests against the fixture library: what `BlockerResult.redirect` holds for `||example.com/ads.js$script,redirect=noop.js`, for a `redirect-rule=` that stands alone and one that accompanies a block, and for an exception; and what `get_csp_directives` returns for one rule, for two, and for an exception. Record it in **Third-party behaviour** in `knowledge.md`.
 2. `[ ]` `Decision::Redirect` (`P17`): `check` returns it with the replacement's content type and bytes.
 3. `[ ]` `forward` answers it as designed: `200`, the headers listed in the design, counted and logged as blocked. `handle_connect` treats it as a block.
 4. `[ ]` `$csp` (`P17`): `FilterEngine::csp_directives` for `document` and `sub_frame` requests; `forward` adds the header before the rewriter amends policies.
 5. `[ ]` Tests: the replacement is served with its type and body; the cross-origin headers with and without an `Origin`; the event names the rule and the replacement; a rule naming a resource the library lacks blocks with `403`; a tunnelled `CONNECT` gets `403`; the policy header appears on a document and not on a script; an exception removes it; with an added policy that forbids inline script, bloxy's own blocks still carry a hash that allows them.
 6. `[ ]` Documentation: the `200` row in `docs/proxy.md`; `docs/filtering.md`; `README.md`; update **Interface contract** and **Gaps** here.
 7. `[ ]` Check by hand: find a default-list rule with `redirect=` (the lists have them for analytics and ad loaders), request its target with `curl -x http://127.0.0.1:8080 -i`, and see `200` with the neutral replacement where the commit before gave `403`; load a page that uses that script in a browser and confirm the console no longer reports it as failed. Record the rule and the site.
-8. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-10-redirect-csp.md` and add one row to the table under **Phases**.
+8. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-10-redirect-csp.md` and add one row to the table under **Phases**.
 9. `[ ]` Commit: `proxy: serve $redirect replacements and apply $csp rules`.
 
 Phase 11 puts a small script of bloxy's own into rewritten pages, which runs procedural rules
@@ -1868,7 +1685,7 @@ answers; the Node setup of the Phase 8 workflow. One new test-only package, `jsd
 8. `[ ]` Rust tests: the reserved path is answered while the test origin sees no request; a `url` on another host is `400`; an oversized body is refused; an unknown path under it is `404`; a page with `generichide` gets an empty answer; the block order; the data block's escaping; the policy cases for `connect-src` (absent, `'self'` present, a host list, only `default-src`); the runtime's hash is the same on two pages.
 9. `[ ]` Documentation: `docs/filtering.md` (operators and actions supported, the reserved path, what running in the page means); the `200` and `404` rows in `docs/proxy.md`; `docs/deploy.md` (constants); `README.md` ("Limitations": procedural rules now work, HTML filters not yet); update **Gaps**, **Configuration** and **Interface contract** here.
 10. `[ ]` Check by hand, in a browser that trusts the CA and uses the proxy: add the custom rule `example.com##h1:has-text(Example)` and see the heading hidden on `example.com`; add `##.bloxy-late-ad`, serve a page from this machine's LAN address whose script adds an element with that class after two seconds, and see it hidden; in the network panel see the `POST` to `/.well-known/bloxy/generic` answered, and in the test server's log see that it never arrived there; load a site with a strict `Content-Security-Policy` and confirm no violation from any of the four blocks; on a heavy site, record the runtime's share of scripting time from the browser's profiler.
-11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-11-inpage-runtime.md` and add one row to the table under **Phases**.
+11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-11-inpage-runtime.md` and add one row to the table under **Phases**.
 12. `[ ]` Commit: `proxy: in-page runtime for procedural rules and names that appear after load`.
 
 Phase 12 makes lists and the resource library refresh on their own, and has dependency
@@ -1900,7 +1717,7 @@ a parser of ours. One new `Store` method (`touch_list`). No new dependency or ro
 7. `[ ]` Tests, driven by `ManualClock` and a local test server: a list with `! Expires: 1 days` is due after a day and not before; one without the header uses the default; the library uses its own interval; `304` touches the copy and rebuilds nothing; `200` rebuilds only the engine that list feeds; a failure keeps the copy, shows the error, and retries after 15 minutes, then 30; with `updates.enabled` false nothing is fetched; a pass and a manual refresh do not overlap; a fresh store gets every list on the first pass.
 8. `[ ]` Documentation: `docs/deploy.md` (the keys and how intervals are chosen); `docs/api.md` (`next_update`); `docs/filtering.md`; `README.md` (`--update-lists` is no longer needed on first run); update **Gaps**, **Configuration** and **Data model** here.
 9. `[ ]` Check by hand: start on a fresh data directory without flags and, about a minute later, see the lists arrive and the engines rebuild in the log; set one cache file's time back six days with `touch -d` and see it refreshed at the next check; disconnect the network, see the error in the interface with the cached copy still in use, reconnect and see it clear.
-10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-12-automatic-updates.md` and add one row to the table under **Phases**.
+10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-12-automatic-updates.md` and add one row to the table under **Phases**.
 11. `[ ]` Commit: `lists: refresh lists and the resource library on their own`.
 
 Phase 13 reports what bloxy loaded but cannot apply, and makes the weekly workflow fail when
@@ -1934,7 +1751,7 @@ test. One new route and one new flag. No new dependency or `Store` method.
 9. `[ ]` Tests: a list with one good rule, one the parser rejects and one comment gives the right counts; a `+js(...)` rule naming a missing scriptlet is counted and listed, an alias resolves; a procedural rule with an operator outside the table is counted; a `redirect=` naming a missing resource is counted; unknown tokens and failed includes from Phase 9 appear; the route needs a session or token; the flag prints the same JSON and exits `1` on an empty cache; the documentation test covers the new route.
 10. `[ ]` Documentation: `docs/api.md` (the route, the shape, the flag); `docs/filtering.md` (how to read the report, how the ceilings work and how to raise one); `README.md`; update **Interface contract** and **Gaps** here.
 11. `[ ]` Check by hand: open the card with the default lists loaded and compare its totals with `curl` on the route and with the flag's output; add a custom rule `example.com##+js(no-such-scriptlet)` and see it listed; run the workflow by hand and see the coverage step pass; lower a ceiling in a scratch branch and see it fail without publishing.
-12. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-13-coverage-report.md` and add one row to the table under **Phases**.
+12. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-13-coverage-report.md` and add one row to the table under **Phases**.
 13. `[ ]` Commit: `filter: coverage report in the interface, the API and the weekly workflow`.
 
 Phase 14 applies the rules that change a response before the browser sees it: `replace=`, HTML
@@ -1961,7 +1778,7 @@ and compression; `encoding_rs`, already in the dependency tree; `ListSource.trus
 dependencies: `scraper`, `fancy-regex`, an XPath 1.0 crate, and `encoding_rs` made direct. No
 new config key beyond one limit, no `Store` method, no route.
 
-1. `[ ]` Confirm first, with throwaway tests, and record the results in **Third-party behaviour**: everything listed as unconfirmed at the end of **Response body filtering**. Read uBlock Origin's documentation for `replace=`, HTML filters and `responseheader()` and write the grammar of each into `docs/filtering.md`. Count, in the five default lists with `cap_html_filtering` true: `replace=` rules by value type, HTML filters by operator, `responseheader()` rules, and regular expressions that need `fancy-regex`. If `get_csp_directives` cannot carry the matching, build the fallback described in the design and record what it costs with the counted rules.
+1. `[ ]` Confirm first, with throwaway tests, and record the results in **Third-party behaviour** in `knowledge.md`: everything listed as unconfirmed at the end of **Response body filtering**. Read uBlock Origin's documentation for `replace=`, HTML filters and `responseheader()` and write the grammar of each into `docs/filtering.md`. Count, in the five default lists with `cap_html_filtering` true: `replace=` rules by value type, HTML filters by operator, `responseheader()` rules, and regular expressions that need `fancy-regex`. If `get_csp_directives` cannot carry the matching, build the fallback described in the design and record what it costs with the counted rules.
 2. `[ ]` `src/filter/jsregex.rs`: compile a JavaScript regular expression and its flags with `regex`, else with `fancy-regex` under `limits.regex_backtrack_limit`; translate replacement strings; report a pattern neither accepts.
 3. `[ ]` `src/filter/split.rs` and `modifiers.rs` (`P22`): route lines; the entry table; the side engine per kind; `entries_for(kind, request)` returning every entry in force, with bloxy's own content-type test. `replace` is the only kind in this phase; trust is enforced here.
 4. `[ ]` `src/filter/htmlrules.rs` (`P22`): the side cosmetic engine for `##^` rules and `responseheader()`; `html_filters_for(url)` returning plain selectors, procedural chains and header names.
@@ -1975,7 +1792,7 @@ new config key beyond one limit, no `Store` method, no route.
 12. `[ ]` Measure: time and peak memory of the body filter on a 5 MiB page and on a 5 MiB JSON response; build time and memory of the side engines. Record them.
 13. `[ ]` Documentation: `docs/filtering.md` (the three rule kinds, trust, limits, what re-serialising means); `docs/proxy.md`; `docs/deploy.md` (the limit); `README.md` ("How filtering works" and "Limitations"); update **Gaps** and **Configuration** here.
 14. `[ ]` Check by hand: with the default lists trusted, open a site the lists have a `replace=` rule for and one they have a `##^` rule for (step 1 names them), and compare with the commit before: the edited response in the network panel, the removed element absent from the page source. Confirm with `curl -x` that the same URL from an untrusted configuration is unchanged. Record the sites and what was seen.
-15. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-14-body-filtering.md` and add one row to the table under **Phases**.
+15. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-14-body-filtering.md` and add one row to the table under **Phases**.
 16. `[ ]` Commit: `filter: apply replace= rules, HTML filters and responseheader() in the proxy`.
 
 Phase 15 handles the other uBlock Origin rule kinds adblock drops. It builds on the tables and
@@ -2009,7 +1826,7 @@ regular-expression hostnames. No new dependency, config key, `Store` method or r
 11. `[ ]` Tests, one group per row of the design's table: the rule takes effect; its exception removes the effect; a rule with two of these options needs both; `badfilter` removes it; `uritransform` from an untrusted list is ignored; `header=` does not apply to a top-level document; `removeparam` without a value empties the query; a cosmetic rule with a regular-expression host applies on a matching host and not on another, including its scriptlet.
 12. `[ ]` Documentation: `docs/filtering.md`; the `307` and `403` rows in `docs/proxy.md`; `README.md`; update **Interface contract** and **Gaps** here.
 13. `[ ]` Check by hand: for three kinds that the default lists use (step 1 says which), find a rule, visit or `curl` its target through the proxy, and compare with the commit before. Record the rules and what was seen.
-14. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-15-rule-kinds.md` and add one row to the table under **Phases**.
+14. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-15-rule-kinds.md` and add one row to the table under **Phases**.
 15. `[ ]` Commit: `filter: handle the uBlock Origin rule kinds adblock drops`.
 
 Phase 16 makes lists written in AdGuard's syntax work. It builds on everything from Phase 7 to
@@ -2049,7 +1866,7 @@ Rust dependency, `Store` method or route.
 10. `[ ]` Tests: each row of the table, by its effect through the proxy and not only by the translated text; a scriptlet rule runs AdGuard's function with the rule's arguments; a JavaScript rule from an untrusted list is ignored; `$removeheader` refuses a header on AdGuard's forbidden list; `$cookie` removes one cookie and leaves another; `$jsonprune` on a JSON response; `$xmlprune` on a DASH manifest; `$hls` on a playlist; each exception modifier; an `adguard`-dialect list loads its `!#if (adguard)` branch and a `ublock` list does not.
 11. `[ ]` Documentation: `docs/filtering.md` (what of AdGuard's syntax is handled and how, the dialect setting, JavaScript rules and trust); `docs/deploy.md`; `README.md`; update **Gaps** and **Configuration** here.
 12. `[ ]` Check by hand: add AdGuard Base filter in its native form with dialect `adguard`, untrusted; read the coverage card; visit three sites its rules target (one cosmetic, one scriptlet, one `$$` rule, named by step 1) and compare with the list disabled. Mark it trusted and confirm a JavaScript rule now appears in the page. Record the sites and what was seen.
-13. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-16-adguard-syntax.md` and add one row to the table under **Phases**.
+13. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-16-adguard-syntax.md` and add one row to the table under **Phases**.
 14. `[ ]` Commit: `filter: AdGuard rule syntax, scriptlets and modifiers`.
 
 Phase 17 gives each browser the rules meant for it and finds the page of a request when
@@ -2080,7 +1897,7 @@ dependency, `Store` method or route.
 6. `[ ]` Measure: memory of one engine set with the default lists, and the time to build a second profile while the proxy serves traffic. Record both, and adjust the default of `limits.max_profiles` only with Josh's agreement.
 7. `[ ]` Documentation: `docs/filtering.md` (profiles, how a browser is recognised, what happens to an unknown one, how the page is found); `docs/api.md`; `docs/deploy.md`; `README.md`; update **Gaps** and **Configuration** here.
 8. `[ ]` Check by hand: browse the same site with Firefox and with a Chromium browser through the proxy; on the status page see two profiles; in the log see the second set built on first use; with a custom rule inside `!#if env_firefox`, confirm it applies in Firefox only. With a browser extension or `curl -H` remove `Referer` and confirm a third-party request is still blocked.
-9. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-17-profiles.md` and add one row to the table under **Phases**.
+9. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-17-profiles.md` and add one row to the table under **Phases**.
 10. `[ ]` Commit: `filter: one rule set per browser profile; page from Origin and Sec-Fetch-Site`.
 
 Phase 18 adds HTTP/2 towards intercepted clients and towards origins, with WebSocket over
@@ -2104,7 +1921,7 @@ value. Dependency changes: the `http2` feature of hyper and `http2` and `server-
 hyper-util; `h2` is already in `Cargo.lock`. If Phase 6 did not build the idle pool, this
 phase builds the part of it that holds HTTP/2 connections.
 
-1. `[ ]` Confirm first, with tests: the hyper and hyper-util points listed as unconfirmed in **Third-party behaviour**. Record what was found.
+1. `[ ]` Confirm first, with tests: the hyper and hyper-util points listed as unconfirmed in **Third-party behaviour** in `knowledge.md`. Record there what was found.
 2. `[ ]` `src/ca.rs`: `server_config_for` takes the list of protocols to offer; the proxy asks for `h2` and `http/1.1` when `proxy.http2` is on; the admin listener keeps `http/1.1`.
 3. `[ ]` Client side (`B8`): `intercept_tls` serves the connection with the automatic builder, with the header timeout, the stream limit and upgrades.
 4. `[ ]` Origin side: `tls_connector` offers both protocols; `Upstream` holds either an HTTP/1.1 sender or a cloneable HTTP/2 sender; the pool keys connections by origin and protocol.
@@ -2115,7 +1932,7 @@ phase builds the part of it that holds HTTP/2 connections.
 9. `[ ]` Measure: origin and client connections opened, and time to load, for a scripted session of 100 requests to three origins, before and after. Record the numbers.
 10. `[ ]` Documentation: `docs/proxy.md`; `docs/deploy.md`; the README's "How filtering works" and "Limitations", which today say HTTP/1.1 only; update **Gaps** and **Configuration** here.
 11. `[ ]` Check by hand: in a browser's network panel see `h2` as the protocol for an intercepted site and confirm blocking, cosmetic filtering and a WebSocket-using site all work; `curl -x http://127.0.0.1:8080 --http2 -I` on an HTTPS URL reports HTTP/2; with `proxy.http2` off it reports HTTP/1.1.
-12. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-18-http2.md` and add one row to the table under **Phases**.
+12. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-18-http2.md` and add one row to the table under **Phases**.
 13. `[ ]` Commit: `proxy: HTTP/2 to clients and origins, and WebSocket over HTTP/2`.
 
 Phase 19 makes DNS blocklists in AdGuard's DNS syntax work in full and removes HTTP/3 hints
@@ -2148,7 +1965,7 @@ and `$denyallow`, so bloxy writes no pattern matcher; `modifiers.rs` entries for
 8. `[ ]` Measure: queries per second through `decide` with StevenBlack hosts and AdGuard DNS filter loaded, against the commit before with the hosts list alone. Record both.
 9. `[ ]` Documentation: `docs/dns.md`; `docs/filtering.md`; `docs/deploy.md`; the README's "How filtering works" (DNS) and "Limitations"; update **Interface contract**, **Gaps** and **Configuration** here.
 10. `[ ]` Check by hand: add AdGuard DNS filter as a blocklist; `dig` a name it blocks by wildcard and one it excepts; `dig TYPE65 <a site known to publish h3>` through bloxy and directly, and compare the `alpn` values.
-11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-19-dns-rules.md` and add one row to the table under **Phases**.
+11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-19-dns-rules.md` and add one row to the table under **Phases**.
 12. `[ ]` Commit: `dns: AdGuard DNS rule syntax and HTTP/3 hint removal`.
 
 Phase 20 encrypts DNS on both sides: upstream resolvers over TLS or HTTPS, and listeners that
@@ -2185,7 +2002,7 @@ No new dependency.
 7. `[ ]` Tests, with local test servers for both upstream kinds: a query answered through DNS over TLS and through DNS over HTTPS; a failing encrypted upstream falls through to the next; a certificate for another name is refused; an upstream name is resolved through the bootstrap and never through bloxy (the test resolver counts queries); a client query over DNS over TLS; `GET` and `POST` `/dns-query`, and each error row of the contract table; a blocked name gives the same answer over every transport; the connection cap; a supplied certificate is served in place of a minted one.
 8. `[ ]` Documentation: `docs/dns.md` (upstream forms, bootstrap, the listeners, certificates and which devices need a supplied one); `docs/deploy.md`; the README's "Pointing clients at it" and "Limitations"; update **Interface contract**, **Data model**, **Gaps** and **Configuration** here.
 9. `[ ]` Check by hand: set the upstreams to one `tls://` and one `https://` resolver, capture traffic on port 53 while resolving names through bloxy, and see none leave except to the bootstrap resolvers for the upstream names; `kdig +tls @127.0.0.1 -p <port> example.com` and `curl --cacert <ca> -H 'accept: application/dns-message' 'https://127.0.0.1:<port>/dns-query?dns=<query>'` both answer; a blocked name is blocked through both.
-10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-20-encrypted-dns.md` and add one row to the table under **Phases**.
+10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-20-encrypted-dns.md` and add one row to the table under **Phases**.
 11. `[ ]` Commit: `dns: DNS over TLS and DNS over HTTPS, upstream and as listeners`.
 
 Phase 21 adds the four operational items Josh put in scope: draining on shutdown, a metrics
@@ -2218,7 +2035,7 @@ hyper-util. No new crate, no `Store` method.
 6. `[ ]` Tests: a slow request in flight when the signal fires completes and the process-level future resolves after it; a new connection after the signal is refused; an idle tunnel is closed at the deadline, which `ManualClock` reaches; a second signal ends at once; the metrics body parses as the text format and carries the request counters; a token can read it and an anonymous request cannot; `PUT` with the current revision succeeds and increments it; with an old one it is `409` and nothing is saved; without `If-Match` it succeeds; two concurrent `PUT`s with the same revision yield one success and one conflict; on Windows (CI's `windows-latest`), after `FsStore::open` the directory's access list names one account.
 7. `[ ]` Documentation: `docs/api.md` (the route, the headers, the error code); `docs/deploy.md` (the grace period, scraping the metrics with a token, what the Windows step does and how to check it); `README.md`; update **Interface contract**, **Gaps** and **Configuration** here.
 8. `[ ]` Check by hand: start a large download through the proxy, send SIGTERM, and see it finish before the process exits, with "shutting down" and then "stopped" in the log; send SIGTERM twice and see it exit at once. `curl -H "Authorization: Bearer ..." http://127.0.0.1:8081/api/v1/metrics` and read the counters. Open the interface in two browser profiles, save a change in one, then in the other, and see the conflict message and no lost change. On a Windows machine, run `icacls data` after first start and record its output.
-9. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-21-operations.md` and add one row to the table under **Phases**.
+9. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-21-operations.md` and add one row to the table under **Phases**.
 10. `[ ]` Commit: `ops: drain on shutdown, metrics route, config revisions, Windows access control`.
 
 ### Example phase (template — do not implement)
@@ -2244,16 +2061,16 @@ Reuse: `<existing helpers, Store methods, routes, or interface helpers to reuse 
 2. `[ ]` Core logic and handlers (omit if untouched): add the logic and validation with unit tests; wire routes, error codes, limits, and log lines as needed. Split any file that would reach 500 lines.
 3. `[ ]` Web interface (omit if untouched): update the assets, writing server data with `textContent` only and adding no inline script or style attribute.
 4. `[ ]` Automated tests: integration tests for the happy path, invalid input, refusals by the gate or the destination policy, and edge cases; every finding fixed gets a test that failed before the fix.
-5. `[ ]` Documentation: rows for new endpoints, error codes, proxy or DNS answers, and tunables in `docs/`; update **Interface contract**, **Data model**, **Configuration**, and **Gaps** in `refactor.md`.
+5. `[ ]` Documentation: rows for new endpoints, error codes, proxy or DNS answers, and tunables in `docs/`; update **Interface contract**, **Data model**, **Configuration**, and **Gaps** in `refactor.md`. Add every fact, quirk, or pitfall the phase found to `knowledge.md`, and correct any entry there the phase made untrue.
 6. `[ ]` Check by hand: run bloxy on a scratch data directory and verify the change end to end; record what was done and what was seen in **Progress log**.
 7. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget** with measured `wc -l` counts; move the finished phase section (with `[x]`) and its **Progress log** entries into `history/phase-NN-<slug>.md` and add one row to the table under **Phases**.
 8. `[ ]` Commit: `<scope>: <one-line message>`.
 ```
 
 When a phase is archived to `history/phase-NN-<slug>.md`, that file starts with
-`# Phase N: <title>`, a ``Worked on YYYY-MM-DD. Section names in bold refer to `refactor.md`.``
-line, a `## Plan` section holding the finished phase (`[x]`), and a `## Progress log` section
-holding its dated entries (summary of changes, checks run, measured `wc -l` counts, and
+`# Phase N: <title>`, a ``Worked on YYYY-MM-DD. Section names in bold refer to `refactor.md` or
+`knowledge.md`.`` line, a `## Plan` section holding the finished phase (`[x]`), and a
+`## Progress log` section holding its dated entries (summary of changes, checks run, measured `wc -l` counts, and
 hand-check results).
 
 ## How to verify each phase
@@ -2280,8 +2097,9 @@ A phase is done when: the line check passes; formatting, lints and tests are cle
 machine doing the work and in CI on all three platforms; the store contract suite passes if
 the phase touched storage; the Node tests pass if the phase touched `src/proxy/assets/` or
 `tools/`; every finding the phase claims to fix has a test that failed before
-the fix; and every "check by hand" item in the phase was done and its result noted in the
-**Progress log**, together with anything that was not checked.
+the fix; every "check by hand" item in the phase was done and its result noted in the
+**Progress log**, together with anything that was not checked; and what the phase learned that
+a later phase would have to rediscover is in `knowledge.md`.
 
 ## Progress log
 

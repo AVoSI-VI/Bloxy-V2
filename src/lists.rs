@@ -94,7 +94,7 @@ async fn refresh_one(
     }
 }
 
-async fn fetch_one(
+pub(crate) async fn fetch_one(
     http: &reqwest::Client,
     store: Arc<dyn Store>,
     source: &ListSource,
@@ -182,14 +182,54 @@ fn status(store: &dyn Store, source: &ListSource, error: Option<String>) -> List
 }
 
 /// Removes cache files that no longer belong to any configured source.
-pub fn prune_cache(store: &dyn Store, sources: &[ListSource]) {
-    let keep: Vec<&str> = sources.iter().map(|source| source.url.as_str()).collect();
+pub fn prune_cache(store: &dyn Store, urls: &[String]) {
+    let keep: Vec<&str> = urls.iter().map(String::as_str).collect();
     if let Err(error) = store.prune_lists(&keep) {
         tracing::warn!(%error, "could not prune the list cache");
     }
 }
 
+/// Writes an imported library under `url` after checking that it loads.
+pub fn import_library(store: &dyn Store, url: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let text = std::str::from_utf8(bytes).context("resource library is not UTF-8")?;
+    crate::filter::load_library(text).map_err(|error| anyhow::anyhow!(error))?;
+    store.write_list(url, bytes)?;
+    Ok(())
+}
+
 /// True when the cache holds a copy of this URL.
 pub fn is_cached(store: &dyn Store, url: &str) -> bool {
     matches!(store.list_meta(url), Ok(Some(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MemStore;
+
+    fn library_with(count: usize) -> String {
+        let entries: Vec<_> = (0..count)
+            .map(|index| {
+                serde_json::json!({
+                    "name": format!("bloxy-{index}.js"),
+                    "aliases": [],
+                    "kind": { "mime": "application/javascript" },
+                    "content": "Zg==",
+                    "dependencies": [],
+                    "permission": 0
+                })
+            })
+            .collect();
+        serde_json::to_string(&entries).unwrap()
+    }
+
+    #[test]
+    fn import_library_accepts_a_good_file_and_rejects_a_bad_one() {
+        let store = MemStore::new();
+        let url = "https://example.test/resources.json";
+        import_library(&store, url, library_with(50).as_bytes()).unwrap();
+        assert!(store.read_list(url).unwrap().is_some());
+        assert!(import_library(&store, url, b"not json").is_err());
+        assert!(import_library(&store, url, library_with(2).as_bytes()).is_err());
+    }
 }

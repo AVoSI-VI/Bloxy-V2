@@ -27,6 +27,7 @@ pub(super) struct Status {
     filter_sources: Vec<String>,
     dns_lists: Vec<ListStatus>,
     filter_lists: Vec<ListStatus>,
+    resource_library: Option<ListStatus>,
     ca_fingerprint: String,
     ca_cached_hosts: u64,
     config: Arc<Config>,
@@ -46,6 +47,7 @@ pub(super) async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
         filter_sources: filter.sources.clone(),
         dns_lists: lists.dns,
         filter_lists: lists.filters,
+        resource_library: lists.resource_library,
         ca_fingerprint: state.ca.fingerprint(),
         ca_cached_hosts: state.ca.cached_hosts(),
         config: state.config(),
@@ -110,6 +112,7 @@ pub(super) async fn refresh_lists(State(state): State<Arc<AppState>>) -> impl In
         "ok": true,
         "dns_lists": lists.dns,
         "filter_lists": lists.filters,
+        "resource_library": lists.resource_library,
     }))
 }
 

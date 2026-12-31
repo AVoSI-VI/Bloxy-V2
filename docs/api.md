@@ -36,11 +36,11 @@ other JSON routes accept up to 2 MiB.
 
 | method and path | auth | request | success | test |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/status` | session or token | | `200 Status` | yes |
+| `GET /api/v1/status` | session or token | | `200 Status`, including `resource_library` (`ListStatus` or `null`) | yes |
 | `GET /api/v1/config` | session or token | | `200 Config` | yes |
 | `PUT /api/v1/config` | session or token | `Config` that passes `Config::validate` | `200 {ok, restart_required}` | yes |
 | `POST /api/v1/reload` | session or token | | `200 {ok}` | yes |
-| `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}`; a failed URL keeps its `error` until that URL refreshes or leaves the config | yes |
+| `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists, resource_library}`; a failed URL keeps its `error` until that URL refreshes or leaves the config | yes |
 | `GET /api/v1/events` | session or token | query `limit`, default 200, capped at `limits.max_events` | `200 [Event]` | yes |
 | `DELETE /api/v1/events` | session or token | | `200 {ok}` | yes |
 | `POST /api/v1/domains` | session or token | `{list, action, domain}`; `domain` must pass host normalisation, including IPv6 literals | `200 {ok, domain}` | yes |
@@ -78,6 +78,7 @@ Messages stay human-readable. The interface branches on `code`, never on
 | `--log <FILTER>` | `tracing` filter, default `info`; `RUST_LOG` overrides it | | no test |
 | `--set-admin-password` | prompt twice, or read one line when stdin is not a terminal; store the hash; a running server picks it up without a restart | 0, or 1 on mismatch or a rejected password | partial: short password rejected |
 | `--new-api-token` | print a new token on stdout once; store its hash; exit | 0 | partial: token replace |
+| `--import-resources <FILE>` | store a resource library under `filtering.resources_url` before the engines are built | 0, or 1 if the file is missing or the library is refused | yes |
 
 ## Forthcoming
 

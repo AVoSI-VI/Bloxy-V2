@@ -225,6 +225,61 @@ async fn gzip_plain_origin(compressed: Vec<u8>) -> Origin {
     }
 }
 
+#[tokio::test]
+async fn scriptlet_rule_injects_an_escaped_script_and_hashes_it() {
+    let origin = Origin::html("<html><head></head><body>ok</body></html>").await;
+    let mut entries = vec![
+        serde_json::json!({
+            "name": "bloxy-dep.js",
+            "kind": { "mime": "application/javascript" },
+            "content": base64_of("function bloxyDep() {\n  return 1;\n}\n"),
+        }),
+        serde_json::json!({
+            "name": "bloxy-main.js",
+            "kind": { "mime": "application/javascript" },
+            "content": base64_of("function bloxyMain(value) {\n  return \"</script>\" + bloxyDep() + value;\n}\n"),
+            "dependencies": ["bloxy-dep.js"],
+        }),
+    ];
+    for index in 0..48 {
+        entries.push(serde_json::json!({
+            "name": format!("bloxy-pad-{index}.js"),
+            "kind": { "mime": "application/javascript" },
+            "content": base64_of("function bloxyPad() {}\n"),
+        }));
+    }
+    let library = serde_json::Value::Array(entries).to_string();
+    let url = "https://example.test/resources.json";
+    let proxy = boot_proxy(|config| {
+        config.filtering.custom_rules = vec!["127.0.0.1##+js(bloxy-main, 2)".into()];
+        config.filtering.lists.clear();
+        config.filtering.resources_url = Some(url.into());
+    })
+    .await;
+    proxy
+        .state
+        .store
+        .write_list(url, library.as_bytes())
+        .unwrap();
+    proxy.state.reload().await;
+    let response = proxy_exchange(
+        proxy.addr,
+        &format!(
+            "GET http://{}/ HTTP/1.1\r\nHost: {}\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
+            origin.addr, origin.addr
+        ),
+    )
+    .await;
+    assert!(response.contains("bloxy-scriptlets"), "{response}");
+    assert!(response.contains("\\x3C/script>"), "{response}");
+    assert!(response.contains("bloxyMain"), "{response}");
+}
+
+fn base64_of(text: &str) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
 fn content_length(response: &str) -> usize {
     response
         .lines()

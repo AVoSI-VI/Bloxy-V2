@@ -53,6 +53,18 @@ impl Config {
 
         validate_lists("dns.blocklists", &self.dns.blocklists)?;
         validate_lists("filtering.lists", &self.filtering.lists)?;
+        if let Some(url) = self.filtering.resources_url.as_deref() {
+            validate_list_url("filtering.resources_url", url)?;
+            let taken = self
+                .dns
+                .blocklists
+                .iter()
+                .chain(self.filtering.lists.iter())
+                .any(|list| list.url == url);
+            if taken {
+                bail!("filtering.resources_url must not equal a list URL");
+            }
+        }
 
         if let Some(hostname) = self.admin.tls_hostname.as_deref() {
             if hostname.parse::<IpAddr>().is_err() && domains::normalise(hostname).is_none() {

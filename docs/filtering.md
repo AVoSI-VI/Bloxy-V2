@@ -12,7 +12,7 @@ does not yet change a response.
 | Generic cosmetic rules that do not start with a class or id | already | Returned in `hide_selectors` |
 | Generic class and id rules (`##.ad`, `###banner`) | Phase 7 | Matched against names in the served HTML |
 | Procedural cosmetic rules (`:has-text` and friends) | Phase 11 | Rejected as CSS from Phase 7 so they cannot void a stylesheet |
-| Scriptlets (`##+js`) | Phase 8 | Need the resource library |
+| Scriptlets (`##+js`) | Phase 8 | Need the resource library; a host is required |
 | `$redirect` and `$csp` | Phase 10 | |
 | HTML filters and `replace=` | Phase 14 | |
 | Remaining uBlock Origin rule kinds adblock drops | Phase 15 | |
@@ -36,8 +36,39 @@ would otherwise block it. A rewritten body of at least
 that coding.
 
 Generic rules apply only to names present in the HTML bloxy served. Names
-that appear later are not hidden until Phase 11. Scriptlets are not injected
-yet.
+that appear later are not hidden until Phase 11.
+
+## Resource library (Phase 8)
+
+Scriptlets and, from Phase 10, `$redirect` replacements come from one JSON
+array of adblock `Resource` objects. `tools/resources/build.mjs` builds that
+file from a uBlock Origin checkout by importing its scriptlet modules. The
+published copy is meant to live at
+`https://github.com/AVoSI-VI/Bloxy-V2/releases/download/resources/resources.json`.
+uBlock Origin's code is GPLv3: it is not committed here and not embedded in
+the binary. The release carries `LICENSE.txt` and `resources.meta.json`
+naming the tag and commit.
+
+Build one locally:
+
+```sh
+git clone --depth 1 --branch 1.78.2 https://github.com/gorhill/uBlock.git /tmp/uBlock
+node tools/resources/build.mjs /tmp/uBlock /tmp/bloxy-resources
+bloxy --import-resources /tmp/bloxy-resources/resources.json
+```
+
+An installation that wants a fixed library hosts that `resources.json` and
+points `filtering.resources_url` at it. Setting the key to `null` turns
+scriptlets off. A missing, short, or unreadable library is reported on
+`Status.resource_library` and the engine is built without resources.
+
+When a library is loaded, a matching `+js(...)` rule injects
+`<script id="bloxy-scriptlets">`. The `<` of `<!--`, `<script` and
+`</script` is written as `\x3C`. The script hash is added to a page policy
+the same way as the style hash. adblock 0.14 rejects a generic `##+js(...)`
+rule, so a scriptlet rule needs a host. The five default lists measured on
+2026-12-31 held 2732 `+js(...)` rules, and every one named a scriptlet or
+alias in the 1.78.2 library.
 
 ## Engine
 

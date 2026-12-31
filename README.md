@@ -8,8 +8,9 @@ A filtering proxy in Rust. It does four things:
 - **Blackholes domains over DNS** with its own DNS server, fed by downloaded
   blocklists and by individually blocked domains.
 - **Filters web traffic with uBlock Origin filter lists**, including
-  network rules and cosmetic (element-hiding) rules. Generic class and id
-  rules apply to names present in the served HTML.
+  network rules, cosmetic (element-hiding) rules, and scriptlets from a
+  downloaded resource library. Generic class and id rules apply to names
+  present in the served HTML.
 - **Ships a small web interface** — for administering all of the above.
 
 ## Building and running
@@ -48,6 +49,7 @@ Options:
 --log <FILTER>          tracing filter, e.g. "debug" or "bloxy::proxy=trace"
 --set-admin-password    Prompt for a new admin password, store it, and exit
 --new-api-token         Generate a new API token, print it once, and exit
+--import-resources FILE Store a resource library under filtering.resources_url
 ```
 
 ## Admin authentication
@@ -179,9 +181,18 @@ which rule did it.
 matched against generic hiding rules, and a `<style>` block of the matching
 selectors is spliced in right after `<head>`. gzip, deflate, brotli, and zstd
 are all understood. Document requests advertise exactly that set, so an origin
-cannot pick a coding that would push the page through unfiltered. A rewritten
-page is compressed again with Brotli or gzip when the browser accepts it. If
-nothing needs hiding, the original bytes and headers are sent.
+cannot pick a coding that would push the page through unfiltered. Matching
+scriptlets from the resource library are injected in the same snippet.
+A rewritten page is compressed again with Brotli or gzip when the browser
+accepts it. If nothing needs hiding or injecting, the original bytes and
+headers are sent.
+
+**Scriptlets.** From Phase 8, `filtering.resources_url` defaults to this
+project's published library. That file is uBlock Origin's code and runs in
+intercepted pages that a list targets. Clear the URL, or set it to `null`,
+to turn scriptlets off. Until the `resources` release is published, build a
+library with `tools/resources/build.mjs` and pass it to
+`--import-resources`.
 
 Pages above 16 MB on the wire, or whose decoded body exceeds that cap, are
 served as they arrived rather than rewritten, which caps what a compression
@@ -223,7 +234,10 @@ the interface says so when you save.
   HTML bloxy served. Names that appear after the page loads are not hidden
   yet.
 - Procedural cosmetic filters (`:has-text()` and friends) are not applied.
-- Scriptlets are not injected yet.
+- Scriptlets need a cached resource library. The default download URL works
+  only after the `resources` release is published. A generic `##+js(...)`
+  rule is rejected by adblock; a scriptlet rule needs a host.
+- Trusted scriptlets stay off until a list can be marked trusted.
 - Clients that pin certificates will fail while intercepted. Add them to the
   bypass list.
 
@@ -242,6 +256,8 @@ src/
   domains.rs    domain matching and hosts-file parsing
   filter/       uBlock Origin filter matching
   lists.rs      list downloads and caching
+tools/
+  resources/    Node builder for the uBlock Origin resource library
   auth/
     mod.rs      credentials file, password and token hashing, AuthState
     cli.rs      --set-admin-password and --new-api-token

@@ -36,5 +36,6 @@ scan scripts
 scan docs
 scan history
 scan .github
+scan tools
 
 exit "$fail"
