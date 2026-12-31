@@ -21,11 +21,8 @@ use super::{full_body, ProxyBody};
 use coding::{decode, Coding};
 use splice::{build_snippet, splice};
 
-/// Pages larger than this are streamed through untouched rather than buffered.
-pub(super) const MAX_BUFFERED_HTML: usize = 16 * 1024 * 1024;
-
 /// Read buffer for the brotli decoder.
-pub(super) const BROTLI_BUFFER: usize = 32 * 1024;
+pub(super) const BROTLI_BUFFER: usize = crate::config::BROTLI_BUFFER;
 
 /// The content codings [`decode`] understands, as an `Accept-Encoding` value.
 ///
@@ -34,7 +31,7 @@ pub(super) const BROTLI_BUFFER: usize = 32 * 1024;
 pub const ACCEPTED_ENCODINGS: &str = "gzip, deflate, br, zstd, identity";
 
 /// True when the response looks like HTML we can safely rewrite.
-pub fn is_rewritable_html(response: &Response<Incoming>) -> bool {
+pub fn is_rewritable_html(response: &Response<Incoming>, max_buffered: usize) -> bool {
     let is_html = response
         .headers()
         .get(CONTENT_TYPE)
@@ -57,7 +54,7 @@ pub fn is_rewritable_html(response: &Response<Incoming>) -> bool {
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<usize>().ok())
-        .is_none_or(|length| length <= MAX_BUFFERED_HTML);
+        .is_none_or(|length| length <= max_buffered);
 
     encoding_ok && small_enough
 }
@@ -70,10 +67,11 @@ pub fn is_rewritable_html(response: &Response<Incoming>) -> bool {
 pub async fn inject(
     response: Response<Incoming>,
     payload: &CosmeticPayload,
+    max_buffered: usize,
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     let (mut parts, body) = response.into_parts();
 
-    let collected = match Limited::new(body, MAX_BUFFERED_HTML).collect().await {
+    let collected = match Limited::new(body, max_buffered).collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(error) => {
             tracing::debug!(%error, "could not buffer HTML response; serving an error");
@@ -85,7 +83,9 @@ pub async fn inject(
         }
     };
 
-    let decoded = match Coding::of(&parts.headers).and_then(|coding| decode(&collected, coding)) {
+    let decoded = match Coding::of(&parts.headers)
+        .and_then(|coding| decode(&collected, coding, max_buffered))
+    {
         Some(decoded) => decoded,
         None => {
             tracing::debug!(

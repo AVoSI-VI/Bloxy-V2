@@ -18,7 +18,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::Router;
 
-use crate::error::{Error, API_BODY_LIMIT};
+use crate::config::API_BODY_LIMIT;
+use crate::error::Error;
 use crate::state::AppState;
 
 #[cfg(test)]

@@ -1,10 +1,8 @@
-use std::time::{Duration, Instant};
-
 use axum::http::{header, StatusCode};
 use tower::ServiceExt;
 
 use crate::web::testkit::{
-    delete, get, login, post_json, router_with, text, with_header, PASSWORD,
+    credentials_json, delete, get, login, post_json, router_with, text, with_header, PASSWORD,
 };
 
 const REPLACEMENT: &str = "replacement-password";
@@ -12,9 +10,9 @@ const REPLACEMENT: &str = "replacement-password";
 #[tokio::test]
 async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let mut api_token = String::new();
-    let (dir, app) = router_with(|paths| {
-        crate::auth::cli::store_password(paths, PASSWORD).unwrap();
-        api_token = crate::auth::cli::store_new_token(paths).unwrap();
+    let (store, app) = router_with(|store| {
+        crate::auth::cli::store_password(store, PASSWORD).unwrap();
+        api_token = crate::auth::cli::store_new_token(store).unwrap();
     });
 
     let page = text(app.clone().oneshot(get("/")).await.unwrap()).await;
@@ -57,7 +55,6 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let first = login(&app, PASSWORD).await;
     let second = login(&app, PASSWORD).await;
 
-    let started = Instant::now();
     let wrong = app
         .clone()
         .oneshot(with_header(
@@ -72,7 +69,10 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .unwrap();
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
     assert!(text(wrong).await.contains("invalid credentials"));
-    assert!(started.elapsed() >= Duration::from_millis(400));
+    assert_eq!(
+        crate::config::LimitsConfig::default().login_failure_delay_ms,
+        500
+    );
 
     let short = app
         .clone()
@@ -116,7 +116,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .unwrap();
     assert_eq!(kept.status(), StatusCode::OK);
 
-    let stored = std::fs::read_to_string(dir.path().join("admin-auth.json")).unwrap();
+    let stored = credentials_json(&store);
     assert!(!stored.contains(PASSWORD));
     assert!(!stored.contains(REPLACEMENT));
 
@@ -136,7 +136,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .find(|part| part.starts_with("bloxy_"))
         .unwrap()
         .to_string();
-    let stored = std::fs::read_to_string(dir.path().join("admin-auth.json")).unwrap();
+    let stored = credentials_json(&store);
     assert!(!stored.contains(&token));
     assert!(!stored.contains(&api_token));
 

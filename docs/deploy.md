@@ -6,12 +6,19 @@ One binary, a data directory, loopback listen addresses by default.
 
 Default `data`, or `--data-dir`. Created on first run.
 
-| path | contents |
-| --- | --- |
-| `config.json` | `Config`, pretty JSON; a leading UTF-8 BOM is tolerated; unknown keys rejected |
-| `admin-auth.json` | `{password_hash, api_token_hash}`; created with the process umask today |
-| `ca/bloxy-ca.crt`, `ca/bloxy-ca.key` | PEM certificate and PKCS#8 key; if either file is missing a new CA is generated |
-| `cache/<fnv1a64(url) as 16 hex>.txt` | cached list text; file mtime is the "updated" time |
+| path | contents | mode on Unix |
+| --- | --- | --- |
+| `config.json` | `Config`, pretty JSON; a leading UTF-8 BOM is tolerated; unknown keys rejected | process umask |
+| `admin-auth.json` | `{password_hash, api_token_hash}` | `0600` from creation; existing files are tightened at startup |
+| `ca/bloxy-ca.crt`, `ca/bloxy-ca.key` | PEM certificate and PKCS#8 key | directory `0700`, key `0600`; one file without the other is an error and bloxy does not generate a replacement CA |
+| `cache/<fnv1a64(url) as 16 hex>.txt` | cached list text; file mtime is the "updated" time | process umask |
+
+On Windows the mode bits above have no effect. Restricting the data directory
+to the current user is Phase 21 (`icacls`). Until then, keep the directory
+readable only by the account that runs bloxy.
+
+A `config.json` written by this version includes a `limits` object. An older
+binary rejects that key, so a downgrade needs the `limits` object removed.
 
 ## `config.json` keys
 
@@ -20,14 +27,14 @@ Default `data`, or `--data-dir`. Created on first run.
 | `proxy.enabled` | `true` | |
 | `proxy.listen` | `127.0.0.1:8080` | restart to apply |
 | `proxy.mitm_enabled` | `true` | intercept HTTPS |
-| `proxy.mitm_bypass` | `[]` | hosts never intercepted, subdomains included |
+| `proxy.mitm_bypass` | `[]` | hosts never intercepted, subdomains included; a leading dot is ignored |
 | `dns.enabled` | `true` | |
 | `dns.listen` | `127.0.0.1:5353` | UDP and TCP; restart to apply |
-| `dns.upstreams` | `1.1.1.1:53`, `9.9.9.9:53` | tried in order |
-| `dns.upstream_timeout_ms` | `3000` | wait per upstream |
+| `dns.upstreams` | `1.1.1.1:53`, `9.9.9.9:53` | tried in order; must not equal `dns.listen`, use port 0, or be unspecified |
+| `dns.upstream_timeout_ms` | `3000` | wait per upstream; 1 to 60000 |
 | `dns.block_response` | `null-address` | `nx-domain`, `null-address`, or `refused` |
 | `dns.block_ttl` | `60` | TTL on blackhole answers |
-| `dns.blocklists` | StevenBlack unified hosts | `{name, url, enabled}` |
+| `dns.blocklists` | StevenBlack unified hosts | `{name, url, enabled}`; URL must be http or https |
 | `dns.blocked_domains` | `[]` | each name also blocks subdomains |
 | `dns.allowed_domains` | `[]` | overrides blocklists and blocked domains |
 | `filtering.enabled` | `true` | |
@@ -39,27 +46,41 @@ Default `data`, or `--data-dir`. Created on first run.
 | `admin.tls_enabled` | `false` | restart to apply |
 | `admin.tls_hostname` | unset | certificate name; unset means the listen IP |
 
+Startup refuses a config that fails validation, except invalid domain and
+bypass entries, which are logged and ignored. The API rejects those entries.
+
+## Limits
+
+Read at startup from `config.json`. The web interface round-trips them
+untouched. Missing keys keep the defaults.
+
+| key | default | bounds | meaning |
+| --- | --- | --- | --- |
+| `limits.list_fetch_concurrency` | `6` | 1–32 | parallel list downloads |
+| `limits.list_fetch_timeout_secs` | `60` | 1–600 | whole-download timeout |
+| `limits.list_max_bytes` | `67108864` | 1024–536870912 | largest list, after decompression |
+| `limits.max_events` | `2000` | 1–100000 | event log length |
+| `limits.session_idle_secs` | `86400` | 60–2592000 | session expiry |
+| `limits.max_sessions` | `64` | 1–1024 | session count |
+| `limits.login_failure_delay_ms` | `500` | 0–10000 | wait before a `401 auth.invalid` |
+| `limits.lockout_failures` | `5` | 1–100 | lockout threshold |
+| `limits.lockout_window_secs` | `900` | 1–86400 | lockout window |
+| `limits.max_buffered_body_bytes` | `16777216` | 65536–268435456 | largest response body the rewriter buffers |
+| `limits.cert_cache_hosts` | `4096` | 1–100000 | minted-certificate cache |
+| `limits.cert_cache_ttl_secs` | `86400` | 60–604800 | minted-certificate cache lifetime |
+
 ## Build constants
 
-These are compile-time constants today, not `config.json` keys.
+These are compile-time constants, not `config.json` keys.
 
 | name | value | where |
 | --- | --- | --- |
-| list fetch concurrency | `6` | `src/lists.rs` |
-| list fetch timeout | `60s` | `src/lists.rs` |
-| largest list | `64 MiB` | `src/lists.rs` |
-| event log length | `2000` | `src/stats.rs` |
-| session idle | `24h` | `src/auth/session.rs` |
-| max sessions | `64` | `src/auth/session.rs` |
-| login failure delay | `500ms` | `src/auth/lockout.rs` |
-| lockout failures / window | `5` / `15 min` | `src/auth/lockout.rs` |
-| max buffered HTML | `16 MiB` | `src/proxy/rewrite` |
-| brotli decode buffer | `32 KiB` | `src/proxy/rewrite` |
-| cert cache hosts / TTL | `4096` / `24h` | `src/ca.rs` |
-| leaf / CA validity | `365` / `3650` days | `src/ca.rs` |
-| leaf backdate | `24h` | `src/ca.rs` |
-| minimum password length | `8` | `src/auth/mod.rs` |
-| cookie name | `bloxy_session` | `src/auth/session.rs` |
-| DNS UDP / TCP buffers | `4096` / `65535` | `src/dns.rs` |
-| default event query limit | `200` | `src/web/api.rs` |
-| event query cap | `2000` | `src/web/api.rs` |
+| brotli decode buffer | `32 KiB` | `src/config/limits.rs` |
+| leaf / CA validity | `365` / `3650` days | `src/config/limits.rs` |
+| leaf backdate | `24h` | `src/config/limits.rs` |
+| minimum password length | `8` | `src/config/limits.rs` |
+| cookie name | `bloxy_session` | `src/config/limits.rs` |
+| DNS UDP buffer | `4096` | `src/config/limits.rs` |
+| default event query limit | `200` | `src/config/limits.rs` |
+| event target / reason max | `512` / `256` | `src/config/limits.rs` |
+| API body limit | `2 MiB` | `src/config/limits.rs` |

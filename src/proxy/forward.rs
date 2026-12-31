@@ -113,9 +113,10 @@ pub(super) async fn forward(
         return relay_upgrade(response, client_upgrade);
     }
 
-    if wants_cosmetics && super::rewrite::is_rewritable_html(&response) {
+    let max_buffered = config.limits.max_buffered_body_bytes;
+    if wants_cosmetics && super::rewrite::is_rewritable_html(&response, max_buffered) {
         if let Some(payload) = state.filter().cosmetic_payload(&url) {
-            match super::rewrite::inject(response, &payload).await {
+            match super::rewrite::inject(response, &payload, max_buffered).await {
                 Ok(rewritten) => return sanitise_response(rewritten),
                 Err(error) => {
                     tracing::debug!(%error, "cosmetic injection failed");

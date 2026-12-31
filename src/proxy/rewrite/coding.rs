@@ -2,7 +2,7 @@ use std::io::Read;
 
 use hyper::header::CONTENT_ENCODING;
 
-use super::{BROTLI_BUFFER, MAX_BUFFERED_HTML};
+use super::BROTLI_BUFFER;
 
 /// A `Content-Encoding` this module can undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,16 +39,19 @@ impl Coding {
     }
 }
 
-pub(super) fn decode(body: &[u8], coding: Coding) -> Option<Vec<u8>> {
+pub(super) fn decode(body: &[u8], coding: Coding, max_buffered: usize) -> Option<Vec<u8>> {
     match coding {
         Coding::Identity => Some(body.to_vec()),
-        Coding::Gzip => read_all(flate2::read::GzDecoder::new(body)),
+        Coding::Gzip => read_all(flate2::read::GzDecoder::new(body), max_buffered),
         // Servers disagree on whether "deflate" means zlib or raw; try zlib
         // first since that is what the specification requires.
-        Coding::Deflate => read_all(flate2::read::ZlibDecoder::new(body))
-            .or_else(|| read_all(flate2::read::DeflateDecoder::new(body))),
-        Coding::Brotli => read_all(brotli::Decompressor::new(body, BROTLI_BUFFER)),
-        Coding::Zstd => read_all(ruzstd::decoding::StreamingDecoder::new(body).ok()?),
+        Coding::Deflate => read_all(flate2::read::ZlibDecoder::new(body), max_buffered)
+            .or_else(|| read_all(flate2::read::DeflateDecoder::new(body), max_buffered)),
+        Coding::Brotli => read_all(brotli::Decompressor::new(body, BROTLI_BUFFER), max_buffered),
+        Coding::Zstd => read_all(
+            ruzstd::decoding::StreamingDecoder::new(body).ok()?,
+            max_buffered,
+        ),
     }
 }
 
@@ -61,14 +64,14 @@ pub(super) fn decode(body: &[u8], coding: Coding) -> Option<Vec<u8>> {
 /// the original bytes through unmodified. The cap also bounds the damage a
 /// compression bomb can do, which matters more for brotli and zstd than it did
 /// for gzip.
-fn read_all(reader: impl Read) -> Option<Vec<u8>> {
+fn read_all(reader: impl Read, max_buffered: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     reader
-        .take(MAX_BUFFERED_HTML as u64 + 1)
+        .take(max_buffered as u64 + 1)
         .read_to_end(&mut out)
         .ok()?;
 
-    if out.len() > MAX_BUFFERED_HTML {
+    if out.len() > max_buffered {
         return None;
     }
     Some(out)
@@ -77,9 +80,15 @@ fn read_all(reader: impl Read) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_MAX_BUFFERED_BODY_BYTES;
     use crate::proxy::rewrite::ACCEPTED_ENCODINGS;
 
     const PAGE: &[u8] = b"<html><head></head><body>hello</body></html>";
+    const CAP: usize = DEFAULT_MAX_BUFFERED_BODY_BYTES;
+
+    fn decode_cap(body: &[u8], coding: Coding) -> Option<Vec<u8>> {
+        decode(body, coding, CAP)
+    }
 
     #[test]
     fn round_trips_gzip() {
@@ -90,7 +99,7 @@ mod tests {
         encoder.write_all(PAGE).unwrap();
         let compressed = encoder.finish().unwrap();
 
-        assert_eq!(decode(&compressed, Coding::Gzip).unwrap(), PAGE);
+        assert_eq!(decode_cap(&compressed, Coding::Gzip).unwrap(), PAGE);
     }
 
     #[test]
@@ -101,14 +110,14 @@ mod tests {
         let mut zlib = ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
         zlib.write_all(PAGE).unwrap();
         assert_eq!(
-            decode(&zlib.finish().unwrap(), Coding::Deflate).unwrap(),
+            decode_cap(&zlib.finish().unwrap(), Coding::Deflate).unwrap(),
             PAGE
         );
 
         let mut raw = DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         raw.write_all(PAGE).unwrap();
         assert_eq!(
-            decode(&raw.finish().unwrap(), Coding::Deflate).unwrap(),
+            decode_cap(&raw.finish().unwrap(), Coding::Deflate).unwrap(),
             PAGE
         );
     }
@@ -121,7 +130,7 @@ mod tests {
         encoder.write_all(PAGE).unwrap();
         let compressed = encoder.into_inner();
 
-        assert_eq!(decode(&compressed, Coding::Brotli).unwrap(), PAGE);
+        assert_eq!(decode_cap(&compressed, Coding::Brotli).unwrap(), PAGE);
     }
 
     #[test]
@@ -129,19 +138,19 @@ mod tests {
         let compressed =
             ruzstd::encoding::compress_to_vec(PAGE, ruzstd::encoding::CompressionLevel::Fastest);
 
-        assert_eq!(decode(&compressed, Coding::Zstd).unwrap(), PAGE);
+        assert_eq!(decode_cap(&compressed, Coding::Zstd).unwrap(), PAGE);
     }
 
     #[test]
     fn identity_passes_bytes_straight_through() {
-        assert_eq!(decode(b"plain", Coding::Identity).unwrap(), b"plain");
+        assert_eq!(decode_cap(b"plain", Coding::Identity).unwrap(), b"plain");
     }
 
     #[test]
     fn corrupt_bodies_are_rejected_rather_than_panicking() {
         for coding in [Coding::Gzip, Coding::Deflate, Coding::Brotli, Coding::Zstd] {
             assert!(
-                decode(b"not actually compressed", coding).is_none(),
+                decode_cap(b"not actually compressed", coding).is_none(),
                 "{coding:?} accepted garbage"
             );
         }
@@ -183,13 +192,13 @@ mod tests {
         use std::io::Write;
 
         // Compresses to a few kilobytes but expands past the buffering cap.
-        let bomb = vec![b'a'; MAX_BUFFERED_HTML + 1024];
+        let bomb = vec![b'a'; CAP + 1024];
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&bomb).unwrap();
         let compressed = encoder.finish().unwrap();
         assert!(compressed.len() < 100 * 1024);
 
-        assert!(decode(&compressed, Coding::Gzip).is_none());
+        assert!(decode_cap(&compressed, Coding::Gzip).is_none());
     }
 
     #[test]
@@ -197,14 +206,11 @@ mod tests {
         use flate2::write::GzEncoder;
         use std::io::Write;
 
-        let exact = vec![b'a'; MAX_BUFFERED_HTML];
+        let exact = vec![b'a'; CAP];
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&exact).unwrap();
         let compressed = encoder.finish().unwrap();
 
-        assert_eq!(
-            decode(&compressed, Coding::Gzip).unwrap().len(),
-            MAX_BUFFERED_HTML
-        );
+        assert_eq!(decode_cap(&compressed, Coding::Gzip).unwrap().len(), CAP);
     }
 }

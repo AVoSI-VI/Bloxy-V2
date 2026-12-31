@@ -12,9 +12,9 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0 and 4 are done and are recorded in `history/`. The open work is Phase 1 under
-**Phases**. Read **Store seam** under **Architecture** before starting it: every phase step
-cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
+Phases 0, 1 and 4 are done and are recorded in `history/`. The open work is Phase 2 under
+**Phases**. Read **Config updates and engine rebuilds** under **Architecture** before starting
+it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
 fixing cosmetic filtering in scope. Phases 8 to 13 were added that day too, when he asked for
@@ -122,6 +122,8 @@ implementing agent may not.
 | phase order | Phase 4 landed immediately after Phase 0, in its own commit. `src/error.rs` and `src/web/extract.rs` were pulled forward with it. | asked 2026-12-30 |
 | EXTMPLT.md | Used locally for the Phase 0 templates; not committed. | asked 2026-12-30 |
 | persistence format | Unchanged: `config.json`, `admin-auth.json`, `ca/bloxy-ca.crt`, `ca/bloxy-ca.key`, and `cache/<hash>.txt` under the data directory. An existing 0.5.0 data directory keeps working, including its list cache file names. | default |
+| credentials revision | `FsStore::credentials_revision` hashes the credentials file contents. The Store-seam note originally said modification time and length; that can miss a same-length save on a coarse clock. | asked 2026-12-30 |
+| Phase 1 startup validation | Startup refuses a config that fails `Config::validate`, except invalid domain and bypass entries, which are logged and ignored. A half-present CA is an error. | asked 2026-12-30 |
 | storage seam | All persistence goes through one `Store` trait in `src/store/`, with `FsStore` (disk) and `MemStore` (tests) and one contract suite run against both. Nothing outside `src/store/` calls `std::fs`. | asked |
 | outbound destinations | The proxy and the list downloader refuse loopback, unspecified, link-local (including `169.254.169.254`), multicast and broadcast addresses, and bloxy's own listeners. Private LAN ranges stay reachable unless `proxy.block_private_networks` is set; it defaults to `false`. The check runs on the resolved address that is then connected to. | asked |
 | CONNECT ports | `CONNECT` is allowed only to ports in `proxy.allowed_connect_ports`, default `[443]`. | asked |
@@ -503,8 +505,9 @@ pub trait Store: Send + Sync + 'static {
 `FsStore::write_atomic(path, bytes, secret)` is the only function that writes a file: unique
 temp name in the same directory, created with mode 0600 when `secret` (Unix), `sync_all`,
 rename. `FsStore::open` creates the directories, removes stale temp files, and tightens the
-modes of existing secret files. `credentials_revision` for `FsStore` is derived from the file's
-modification time and length; for `MemStore` it is a counter.
+modes of existing secret files. `credentials_revision` for `FsStore` is a hash of the
+credentials file contents, so a save is visible even when length and coarse mtime stay the
+same; for `MemStore` it is a counter.
 
 Phase 12 adds one method, `touch_list(&self, url)`, which moves a cached file's modification
 time to now when the server answers that the file has not changed. Phase 20 adds
@@ -1212,11 +1215,11 @@ date|2026-12-30
 repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (read from .git/config; visibility not checked)
 toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc 1.98.1, cargo 1.98.1
 images|none
-deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 declared but unused
+deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1
-suite|cargo test --locked (79 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0 and 4 done|1 (clock, config module, Store seam) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate
+suite|cargo test --locked (109 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1 and 4 done|2 (shared state, host matching, stats, lists) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1565,7 +1568,7 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 0. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 1. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
@@ -1574,9 +1577,11 @@ The hard limit is 1000; a file that reaches it is split to under 500.
 | `src/web/assets/index.html` | 411 |
 | `src/web/assets/style.css` | 408 |
 | `history/auth-plan.md` | 375 |
-| `src/config.rs` | 361 |
-| `src/dns.rs` | 348 |
+| `src/config/validate.rs` | 372 |
 | `src/web/assets/app.js` | 364 |
+| `src/store/fs.rs` | 357 |
+| `src/dns.rs` | 348 |
+| `src/web/tests/contract.rs` | 324 |
 | `src/filter.rs` | 302 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
@@ -1671,12 +1676,13 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0 and 4 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0, 1 and 4 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
 | --- | --- | --- |
 | 0 | scaffolding, CI gates, contract docs, file splits | `history/phase-00-scaffolding.md` |
+| 1 | clock, config module, Store seam | `history/phase-01-core-seams.md` |
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
@@ -1691,43 +1697,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 1 adds the clock, the `config` module with limits and validation, and the
-`Store` seam, and moves every file access behind it. It builds on the splits of Phase 0 and
-the `src/error.rs` already added with Phase 4. The design is in **Store seam** under
-**Architecture** and **Config validation** under **Implementation notes**. It touches every
-module that reads or writes a file.
-
-### Phase 1: clock, error type, config module, and the Store seam `[ ]`
-
-Files: new `src/clock.rs`, `src/config/mod.rs`, `src/config/limits.rs`,
-`src/config/validate.rs`, `src/store/mod.rs`, `src/store/fs.rs`, `src/store/mem.rs`,
-`src/store/contract.rs`; changed `src/main.rs`, `src/state.rs`, `src/auth/mod.rs`,
-`src/auth/cli.rs`, `src/auth/session.rs`, `src/auth/lockout.rs`, `src/lists.rs`, `src/ca.rs`,
-`src/stats.rs`, `src/error.rs`, `src/proxy/rewrite/mod.rs`, `src/web/api.rs`, `src/web/auth_api.rs`,
-`src/web/guard.rs`, `src/web/testkit.rs`, `docs/api.md`, `docs/deploy.md`, `README.md`; removed
-`src/config.rs`.
-
-Reuse: `config::write_json_atomic` becomes the body of `FsStore::write_atomic`; `Paths` moves
-into `src/store/fs.rs` and stops being public, keeping `cached_list`'s hash; `Config::load`'s
-byte-order-mark handling; `ca::write_private_key` is deleted in favour of `write_atomic`;
-existing `error::Error` gains `StoreError` converting into `store.unavailable` and keeps the
-coded envelope from Phase 4; the `*_at(now)` functions in `session.rs` and `lockout.rs`
-become the only implementations, fed by the clock; `AppState::for_tests`; `thiserror` and
-`url`, already in `Cargo.toml`. No new dependency and no route change.
-
-1. `[ ]` `src/clock.rs` (`R6`): `Clock` with `now() -> Instant` and `now_utc() -> OffsetDateTime`, `SystemClock`, test-only `ManualClock` with `advance`, and `rfc3339(OffsetDateTime)` (`D7`). Give it to `session::Store`, `lockout::Tracker`, `Stats`, `AppState.started`, the list timestamps and certificate validity in `src/ca.rs`. Replace the elapsed-time assertion in the credentials test with a manual clock.
-2. `[ ]` `src/error.rs` (`R4`): add any missing kinds from the error-code table and `StoreError` converting into `store.unavailable`. Keep the Phase 4 rendering `{"error": {"code", "message"}}`. Do not restore the string envelope.
-3. `[ ]` `src/config/` (`R5`): move the schema to `mod.rs`; add `LimitsConfig` as `Config.limits` with serde defaults equal to the constants it replaces (the Phase 1 rows of **Configuration**); move the `build` constants to `limits.rs`; add `Config::list_sources()` (`D7`) and use it in `src/main.rs` and `src/state.rs`. Consumers take their limits at construction. Fix the stale doc comment on `cosmetic_filtering` (`P7`).
-4. `[ ]` `Config::validate` (`P7`, `P9`) in `validate.rs` with the rules under **Config validation**, using the `url` crate for list URLs. Call it on startup and in `put_config` and `edit_domain`.
-5. `[ ]` `src/store/` (`R3`, `D2`, `S5`, `P8`): the trait as specified; `FsStore` with `write_atomic` (unique temp name, 0600 at creation for secrets on Unix, `sync_all`, rename), directory creation with `ca/` at 0700, removal of stale temp files and tightening of existing secret files at open, and `load_ca` failing when exactly one CA file exists; `MemStore`.
-6. `[ ]` `src/store/contract.rs`: one generic suite run against `MemStore` and against `FsStore` on a temporary directory, with a case for every trait method: round trip, missing state, replace, list write then read then meta then prune, revision changes on every credentials save, half-present CA is an error. `FsStore` alone: secret files are 0600 from creation (Unix), no temp file remains after a write, and a 0.5.0-style directory (fixture written with the old file names) loads.
-7. `[ ]` Wire it: `main` builds `FsStore` from `--data-dir`; `AppState::new(store, clock)`; `CertAuthority::load_or_create`, `lists::*`, `Credentials` and `auth::cli` take the store; `AppState::for_tests()` uses `MemStore` and `ManualClock`; `state.paths` is removed and log lines use `store.describe()`. After this step `rg "std::fs" src --glob '!src/store/**'` finds nothing.
-8. `[ ]` Tests: one per validation rule; session and lockout tests driven by `ManualClock`; a table test that every error kind has a unique code and that each code appears in `docs/api.md` (read with `include_str!`).
-9. `[ ]` Documentation: `docs/deploy.md` gets the `limits` rows, file modes and the Windows note; `README.md` mentions `limits` and the CA-file error; update **Data model**, **Configuration** and **Gaps** here.
-10. `[ ]` Check by hand: copy a data directory made by the previous commit, start bloxy on it, and confirm the CA fingerprint in the log is unchanged and no list is downloaded again. On a fresh directory set a password and run `stat -c '%a' data/admin-auth.json data/ca/bloxy-ca.key data/ca` (expect `600 600 700`). Delete `data/ca/bloxy-ca.key` and start: expect an error naming the file and an untouched `bloxy-ca.crt`. Put `"upstream_timeout_ms": 0` in `config.json` and start: expect an error naming the key.
-11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-01-core-seams.md` and add one row to the table under **Phases**.
-12. `[ ]` Commit: `core: clock, error type, config limits and validation, Store seam`.
 
 Phase 2 makes the shared state cheap to read and safe to change, unifies host matching, and
 fixes list handling. It builds on the `Store` and `Config::validate` of Phase 1. The design is

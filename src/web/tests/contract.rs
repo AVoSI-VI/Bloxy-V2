@@ -11,12 +11,11 @@ async fn json(response: axum::response::Response) -> serde_json::Value {
     serde_json::from_str(&text(response).await).unwrap()
 }
 
-fn authed_router() -> (tempfile::TempDir, axum::Router, String) {
+fn authed_router() -> (std::sync::Arc<crate::store::MemStore>, axum::Router, String) {
     let mut token = String::new();
-    let (dir, app) = router_with(|paths| {
-        crate::auth::cli::store_password(paths, PASSWORD).unwrap();
-        token = crate::auth::cli::store_new_token(paths).unwrap();
-        paths.ensure().unwrap();
+    let (store, app) = router_with(|store| {
+        crate::auth::cli::store_password(store, PASSWORD).unwrap();
+        token = crate::auth::cli::store_new_token(store).unwrap();
         let mut config = Config::default();
         for list in config
             .dns
@@ -26,14 +25,14 @@ fn authed_router() -> (tempfile::TempDir, axum::Router, String) {
         {
             list.enabled = false;
         }
-        config.save(&paths.config()).unwrap();
+        crate::store::Store::save_config(store, &config).unwrap();
     });
-    (dir, app, token)
+    (store, app, token)
 }
 
 #[tokio::test]
 async fn healthz_is_public() {
-    let (_dir, app) = router_with(|_| {});
+    let (_store, app) = router_with(|_| {});
     let response = app.oneshot(get("/api/v1/healthz")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["status"], "ok");
@@ -247,6 +246,21 @@ async fn error_codes_match_the_contract() {
     assert_eq!(unknown_key.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json(unknown_key).await["error"]["code"], "input.invalid");
 
+    let mut invalid = Config::default();
+    invalid.dns.upstream_timeout_ms = 0;
+    let invalid_body = serde_json::to_string(&invalid).unwrap();
+    let invalid_put = app
+        .clone()
+        .oneshot(with_header(
+            put_json("/api/v1/config", &invalid_body),
+            header::COOKIE,
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(invalid_put.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json(invalid_put).await["error"]["code"], "input.invalid");
+
     let empty_domain = app
         .clone()
         .oneshot(with_header(
@@ -262,7 +276,7 @@ async fn error_codes_match_the_contract() {
     assert_eq!(empty_domain.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json(empty_domain).await["error"]["code"], "input.invalid");
 
-    let huge = "x".repeat(crate::error::API_BODY_LIMIT + 10);
+    let huge = "x".repeat(crate::config::API_BODY_LIMIT + 10);
     let too_large = app
         .clone()
         .oneshot(with_header(

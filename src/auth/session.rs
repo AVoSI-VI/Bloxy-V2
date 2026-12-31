@@ -1,43 +1,55 @@
 //! In-memory admin sessions. A restart drops every one of them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::{header, HeaderMap, HeaderValue};
 use parking_lot::Mutex;
 
 use crate::ca;
-
-pub const COOKIE_NAME: &str = "bloxy_session";
-pub const SESSION_IDLE: Duration = Duration::from_secs(60 * 60 * 24);
-pub const MAX_SESSIONS: usize = 64;
+use crate::clock::Clock;
+use crate::config::COOKIE_NAME;
+#[cfg(test)]
+use crate::config::{DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_SECS};
 
 pub struct Store {
     inner: Mutex<HashMap<String, Session>>,
+    clock: Arc<dyn Clock>,
+    idle: Duration,
+    max_sessions: usize,
 }
 
-pub struct Session {
+struct Session {
     created: Instant,
     last_seen: Instant,
 }
 
 impl Store {
-    pub fn new() -> Self {
+    pub fn new(clock: Arc<dyn Clock>, idle: Duration, max_sessions: usize) -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
+            clock,
+            idle,
+            max_sessions,
         }
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(clock: Arc<dyn Clock>) -> Self {
+        Self::new(
+            clock,
+            Duration::from_secs(DEFAULT_SESSION_IDLE_SECS),
+            DEFAULT_MAX_SESSIONS,
+        )
     }
 
     /// Evicts idle sessions, then the oldest if the cap is still full.
     pub fn create(&self) -> String {
-        self.create_at(Instant::now())
-    }
-
-    fn create_at(&self, now: Instant) -> String {
+        let now = self.clock.now();
         let mut sessions = self.inner.lock();
-        sessions
-            .retain(|_, session| now.saturating_duration_since(session.last_seen) < SESSION_IDLE);
-        if sessions.len() >= MAX_SESSIONS {
+        sessions.retain(|_, session| now.saturating_duration_since(session.last_seen) < self.idle);
+        if sessions.len() >= self.max_sessions {
             if let Some(oldest) = sessions
                 .iter()
                 .min_by_key(|(_, session)| session.created)
@@ -60,13 +72,10 @@ impl Store {
 
     /// Slides the idle window. An unknown or idle session is removed.
     pub fn touch(&self, token: &str) -> bool {
-        self.touch_at(token, Instant::now())
-    }
-
-    fn touch_at(&self, token: &str, now: Instant) -> bool {
+        let now = self.clock.now();
         let mut sessions = self.inner.lock();
         let expired = match sessions.get(token) {
-            Some(session) => now.saturating_duration_since(session.last_seen) >= SESSION_IDLE,
+            Some(session) => now.saturating_duration_since(session.last_seen) >= self.idle,
             None => return false,
         };
         if expired {
@@ -126,49 +135,57 @@ fn cookie(token: &str, secure: bool, clear: bool) -> HeaderValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::ManualClock;
+
+    fn store() -> (Arc<ManualClock>, Store) {
+        let clock = Arc::new(ManualClock::new());
+        let store = Store::for_tests(clock.clone());
+        (clock, store)
+    }
 
     #[test]
     fn touch_fails_once_the_session_has_been_idle() {
-        let store = Store::new();
-        let created = Instant::now();
-        let token = store.create_at(created);
+        let (clock, store) = store();
+        let token = store.create();
+        clock.advance(store.idle - Duration::from_nanos(1));
+        assert!(store.touch(&token));
 
-        assert!(store.touch_at(&token, created + SESSION_IDLE - Duration::from_nanos(1)));
-
-        let token = store.create_at(created);
-        assert!(!store.touch_at(&token, created + SESSION_IDLE));
-        assert!(!store.touch_at(&token, created + SESSION_IDLE));
+        let token = store.create();
+        clock.advance(store.idle);
+        assert!(!store.touch(&token));
+        assert!(!store.touch(&token));
     }
 
     #[test]
     fn creating_past_the_cap_evicts_the_oldest() {
-        let store = Store::new();
-        let start = Instant::now();
+        let (clock, store) = store();
         let mut tokens = Vec::new();
-        for index in 0..=MAX_SESSIONS {
-            tokens.push(store.create_at(start + Duration::from_millis(index as u64)));
+        for _ in 0..=store.max_sessions {
+            tokens.push(store.create());
+            clock.advance(Duration::from_millis(1));
         }
 
-        let now = start + Duration::from_secs(1);
-        assert!(!store.touch_at(&tokens[0], now));
-        assert!(store.touch_at(&tokens[1], now));
-        assert!(store.touch_at(tokens.last().unwrap(), now));
+        clock.advance(Duration::from_secs(1));
+        assert!(!store.touch(&tokens[0]));
+        assert!(store.touch(&tokens[1]));
+        assert!(store.touch(tokens.last().unwrap()));
     }
 
     #[test]
     fn clear_except_keeps_exactly_one() {
-        let store = Store::new();
-        let start = Instant::now();
-        let first = store.create_at(start);
-        let kept = store.create_at(start + Duration::from_secs(1));
-        let third = store.create_at(start + Duration::from_secs(2));
+        let (clock, store) = store();
+        let first = store.create();
+        clock.advance(Duration::from_secs(1));
+        let kept = store.create();
+        clock.advance(Duration::from_secs(1));
+        let third = store.create();
 
         store.clear_except(&kept);
 
-        let now = start + Duration::from_secs(3);
-        assert!(!store.touch_at(&first, now));
-        assert!(store.touch_at(&kept, now));
-        assert!(!store.touch_at(&third, now));
+        clock.advance(Duration::from_secs(1));
+        assert!(!store.touch(&first));
+        assert!(store.touch(&kept));
+        assert!(!store.touch(&third));
     }
 
     #[test]

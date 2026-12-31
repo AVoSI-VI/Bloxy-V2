@@ -2,12 +2,13 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde::Serialize;
-use time::OffsetDateTime;
 
-const MAX_EVENTS: usize = 2000;
+use crate::clock::{rfc3339, Clock};
+use crate::config::{EVENT_REASON_MAX, EVENT_TARGET_MAX};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -35,18 +36,27 @@ pub struct Event {
     pub reason: String,
 }
 
-#[derive(Debug, Default)]
 pub struct Stats {
     pub dns_queries: AtomicU64,
     pub dns_blocked: AtomicU64,
     pub http_requests: AtomicU64,
     pub http_blocked: AtomicU64,
     events: Mutex<VecDeque<Event>>,
+    clock: Arc<dyn Clock>,
+    max_events: usize,
 }
 
 impl Stats {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(clock: Arc<dyn Clock>, max_events: usize) -> Self {
+        Self {
+            dns_queries: AtomicU64::new(0),
+            dns_blocked: AtomicU64::new(0),
+            http_requests: AtomicU64::new(0),
+            http_blocked: AtomicU64::new(0),
+            events: Mutex::new(VecDeque::new()),
+            clock,
+            max_events,
+        }
     }
 
     /// Records an event, dropping the oldest once the log is full. Allowed
@@ -75,16 +85,16 @@ impl Stats {
         }
 
         let event = Event {
-            time: format_now(),
+            time: rfc3339(self.clock.now_utc()),
             source,
             action,
             client: client.to_string(),
-            target: truncate(target, 512),
-            reason: truncate(reason, 256),
+            target: truncate(target, EVENT_TARGET_MAX),
+            reason: truncate(reason, EVENT_REASON_MAX),
         };
 
         let mut events = self.events.lock();
-        if events.len() == MAX_EVENTS {
+        if events.len() == self.max_events {
             events.pop_front();
         }
         events.push_back(event);
@@ -115,12 +125,6 @@ pub struct Counters {
     pub dns_blocked: u64,
     pub http_requests: u64,
     pub http_blocked: u64,
-}
-
-fn format_now() -> String {
-    OffsetDateTime::now_utc()
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| String::from("unknown"))
 }
 
 fn truncate(value: &str, max: usize) -> String {

@@ -1,24 +1,24 @@
 //! Shared helpers for admin-router tests.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use tower::ServiceExt;
 
-use crate::config::Paths;
 use crate::state::AppState;
+use crate::store::{MemStore, Store};
 
 pub const PASSWORD: &str = "long-enough";
 
-pub fn router_with(setup: impl FnOnce(&Paths)) -> (tempfile::TempDir, axum::Router) {
+pub fn router_with(setup: impl FnOnce(&MemStore)) -> (Arc<MemStore>, axum::Router) {
     crate::testkit::install_crypto();
-    let dir = tempfile::tempdir().unwrap();
-    let paths = Paths::new(dir.path().to_path_buf());
-    setup(&paths);
-    let state = AppState::for_tests(paths).unwrap();
-    (dir, super::router(state))
+    let store = Arc::new(MemStore::new());
+    setup(&store);
+    let state = AppState::create_for_tests(store.clone()).unwrap();
+    (store, super::router(state))
 }
 
 pub fn with_peer(request: Request<Body>) -> Request<Body> {
@@ -101,4 +101,9 @@ pub async fn login(app: &axum::Router, password: &str) -> String {
         .next()
         .unwrap()
         .to_string()
+}
+
+/// Serialises credentials so tests can assert secrets are not stored in the clear.
+pub fn credentials_json(store: &MemStore) -> String {
+    serde_json::to_string(&store.load_credentials().unwrap()).unwrap()
 }

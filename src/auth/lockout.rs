@@ -2,16 +2,20 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-pub const LOGIN_FAILURE_DELAY: Duration = Duration::from_millis(500);
-pub const LOCKOUT_FAILURES: u32 = 5;
-pub const LOCKOUT_WINDOW: Duration = Duration::from_secs(15 * 60);
+use crate::clock::Clock;
+#[cfg(test)]
+use crate::config::{DEFAULT_LOCKOUT_FAILURES, DEFAULT_LOCKOUT_WINDOW_SECS};
 
 pub struct Tracker {
     inner: Mutex<HashMap<IpAddr, Failures>>,
+    clock: Arc<dyn Clock>,
+    failures_needed: u32,
+    window: Duration,
 }
 
 #[derive(Default)]
@@ -20,40 +24,49 @@ struct Failures {
 }
 
 impl Failures {
-    fn prune(&mut self, now: Instant) {
+    fn prune(&mut self, now: Instant, window: Duration) {
         self.attempts
-            .retain(|at| now.saturating_duration_since(*at) < LOCKOUT_WINDOW);
+            .retain(|at| now.saturating_duration_since(*at) < window);
     }
 
-    fn retry_after(&self, now: Instant) -> Option<Duration> {
-        if self.attempts.len() < LOCKOUT_FAILURES as usize {
+    fn retry_after(&self, now: Instant, needed: u32, window: Duration) -> Option<Duration> {
+        if self.attempts.len() < needed as usize {
             return None;
         }
         let oldest = *self.attempts.iter().min()?;
-        let remaining = LOCKOUT_WINDOW.saturating_sub(now.saturating_duration_since(oldest));
+        let remaining = window.saturating_sub(now.saturating_duration_since(oldest));
         Some(remaining.max(Duration::from_millis(1)))
     }
 }
 
 impl Tracker {
-    pub fn new() -> Self {
+    pub fn new(clock: Arc<dyn Clock>, failures_needed: u32, window: Duration) -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
+            clock,
+            failures_needed,
+            window,
         }
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(clock: Arc<dyn Clock>) -> Self {
+        Self::new(
+            clock,
+            DEFAULT_LOCKOUT_FAILURES,
+            Duration::from_secs(DEFAULT_LOCKOUT_WINDOW_SECS),
+        )
     }
 
     /// `Err(retry_after)` once this address has failed too often in the window.
     pub fn check(&self, ip: IpAddr) -> Result<(), Duration> {
-        self.check_at(ip, Instant::now())
-    }
-
-    fn check_at(&self, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let now = self.clock.now();
         let mut guard = self.inner.lock();
         let Some(failures) = guard.get_mut(&ip) else {
             return Ok(());
         };
-        failures.prune(now);
-        if let Some(retry_after) = failures.retry_after(now) {
+        failures.prune(now, self.window);
+        if let Some(retry_after) = failures.retry_after(now, self.failures_needed, self.window) {
             return Err(retry_after);
         }
         if failures.attempts.is_empty() {
@@ -63,13 +76,10 @@ impl Tracker {
     }
 
     pub fn record_failure(&self, ip: IpAddr) {
-        self.record_at(ip, Instant::now());
-    }
-
-    fn record_at(&self, ip: IpAddr, now: Instant) {
+        let now = self.clock.now();
         let mut guard = self.inner.lock();
         let failures = guard.entry(ip).or_default();
-        failures.prune(now);
+        failures.prune(now, self.window);
         failures.attempts.push(now);
     }
 
@@ -83,14 +93,20 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::*;
+    use crate::clock::ManualClock;
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))
     }
 
+    fn tracker() -> (Arc<ManualClock>, Tracker) {
+        let clock = Arc::new(ManualClock::new());
+        (clock.clone(), Tracker::for_tests(clock))
+    }
+
     #[test]
     fn five_failures_lock_until_cleared() {
-        let tracker = Tracker::new();
+        let (_clock, tracker) = tracker();
         let client = ip(1);
         for _ in 0..4 {
             tracker.record_failure(client);
@@ -100,7 +116,7 @@ mod tests {
 
         let retry_after = tracker.check(client).unwrap_err();
         assert!(retry_after > Duration::ZERO);
-        assert!(retry_after <= LOCKOUT_WINDOW);
+        assert!(retry_after <= tracker.window);
 
         tracker.clear(client);
         assert!(tracker.check(client).is_ok());
@@ -108,16 +124,16 @@ mod tests {
 
     #[test]
     fn failures_outside_the_window_do_not_count() {
-        let tracker = Tracker::new();
+        let (clock, tracker) = tracker();
         let client = ip(2);
-        let start = Instant::now();
-        for offset in 0..LOCKOUT_FAILURES {
-            tracker.record_at(client, start + Duration::from_secs(u64::from(offset)));
+        for _ in 0..tracker.failures_needed {
+            tracker.record_failure(client);
+            clock.advance(Duration::from_secs(1));
         }
-        assert!(tracker.check_at(client, start).is_err());
+        assert!(tracker.check(client).is_err());
 
-        let aged_out = start + LOCKOUT_WINDOW;
-        assert!(tracker.check_at(client, aged_out).is_ok());
-        assert!(tracker.check_at(ip(3), start).is_ok());
+        clock.advance(tracker.window);
+        assert!(tracker.check(client).is_ok());
+        assert!(tracker.check(ip(3)).is_ok());
     }
 }

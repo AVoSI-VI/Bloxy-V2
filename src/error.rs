@@ -7,8 +7,26 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 
-/// Largest admin JSON body accepted on non-auth routes.
-pub const API_BODY_LIMIT: usize = 2 * 1024 * 1024;
+/// Persistence failure. Converts to `503 store.unavailable`.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct StoreError {
+    message: String,
+}
+
+impl StoreError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl From<std::io::Error> for StoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(error.to_string())
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,6 +50,8 @@ pub enum Error {
     Internal { message: String },
     #[error("request body is too large")]
     TooLarge,
+    #[error("{message}")]
+    StoreUnavailable { message: String },
 }
 
 impl Error {
@@ -63,6 +83,7 @@ impl Error {
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal { .. } => StatusCode::INTERNAL_SERVER_ERROR,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::StoreUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -78,12 +99,25 @@ impl Error {
             Self::RateLimited { .. } => "rate.limited",
             Self::Internal { .. } => "internal",
             Self::TooLarge => "input.too_large",
+            Self::StoreUnavailable { .. } => "store.unavailable",
+        }
+    }
+}
+
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Self {
+        tracing::warn!(%error, "store operation failed");
+        Self::StoreUnavailable {
+            message: error.to_string(),
         }
     }
 }
 
 impl From<anyhow::Error> for Error {
     fn from(error: anyhow::Error) -> Self {
+        if let Some(store) = error.downcast_ref::<StoreError>() {
+            return Self::from(StoreError::new(store.to_string()));
+        }
         tracing::warn!(%error, "admin request failed");
         Self::internal(error.to_string())
     }
@@ -123,5 +157,43 @@ impl IntoResponse for Error {
             );
         }
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn kinds() -> Vec<Error> {
+        vec![
+            Error::invalid_input("x"),
+            Error::AuthRequired,
+            Error::AuthInvalid,
+            Error::SessionRequired,
+            Error::NoPassword,
+            Error::NotFound,
+            Error::MethodNotAllowed,
+            Error::rate_limited(Duration::from_secs(1)),
+            Error::internal("x"),
+            Error::TooLarge,
+            Error::StoreUnavailable {
+                message: "x".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn every_error_kind_has_a_unique_code_listed_in_the_api_docs() {
+        let docs = include_str!("../docs/api.md");
+        let mut seen = HashSet::new();
+        for error in kinds() {
+            let code = error.code();
+            assert!(seen.insert(code), "duplicate error code {code}");
+            assert!(
+                docs.contains(&format!("`{code}`")),
+                "docs/api.md is missing error code {code}"
+            );
+        }
     }
 }

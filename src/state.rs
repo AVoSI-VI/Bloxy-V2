@@ -12,14 +12,17 @@ use time::OffsetDateTime;
 
 use crate::auth::AuthState;
 use crate::ca::CertAuthority;
-use crate::config::{Config, Paths};
+use crate::clock::Clock;
+use crate::config::Config;
 use crate::domains::{self, DomainSet};
 use crate::filter::FilterEngine;
 use crate::lists::{self, ListStatus};
 use crate::stats::Stats;
+use crate::store::Store;
 
 pub struct AppState {
-    pub paths: Paths,
+    pub store: Arc<dyn Store>,
+    pub clock: Arc<dyn Clock>,
     pub ca: Arc<CertAuthority>,
     pub stats: Stats,
     pub http: reqwest::Client,
@@ -39,8 +42,8 @@ pub struct ListStatuses {
 }
 
 impl AppState {
-    pub async fn new(paths: Paths) -> Result<Arc<Self>> {
-        let state = Self::create(paths)?;
+    pub async fn new(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Result<Arc<Self>> {
+        let state = Self::create(store, clock)?;
         state.reload().await;
         Ok(state)
     }
@@ -48,33 +51,46 @@ impl AppState {
     /// Like [`new`](Self::new), but skips the engine rebuild. Router tests use
     /// this so they do not compile filter lists.
     #[cfg(test)]
-    pub fn for_tests(paths: Paths) -> Result<Arc<Self>> {
-        Self::create(paths)
+    pub fn for_tests() -> Result<Arc<Self>> {
+        Self::create_for_tests(Arc::new(crate::store::MemStore::new()))
     }
 
-    fn create(paths: Paths) -> Result<Arc<Self>> {
-        paths.ensure()?;
+    #[cfg(test)]
+    pub fn create_for_tests(store: Arc<crate::store::MemStore>) -> Result<Arc<Self>> {
+        Self::create(store, Arc::new(crate::clock::ManualClock::new()))
+    }
 
-        let config = Config::load_or_create(&paths.config())?;
-        let auth = AuthState::load(&paths)?;
+    fn create(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Result<Arc<Self>> {
+        let config = match store.load_config()? {
+            Some(config) => config,
+            None => {
+                let config = Config::default();
+                store.save_config(&config)?;
+                config
+            }
+        };
+        config.validate_startup()?;
+        let auth = AuthState::load(store.clone(), clock.clone(), &config.limits)?;
         let ca = Arc::new(CertAuthority::load_or_create(
-            &paths.ca_cert(),
-            &paths.ca_key(),
+            store.as_ref(),
+            clock.clone(),
+            &config.limits,
         )?);
 
         Ok(Arc::new(Self {
             list_status: RwLock::new(ListStatuses {
-                dns: lists::statuses(&paths, &config.dns.blocklists),
-                filters: lists::statuses(&paths, &config.filtering.lists),
+                dns: lists::statuses(store.as_ref(), &config.dns.blocklists),
+                filters: lists::statuses(store.as_ref(), &config.filtering.lists),
             }),
+            http: lists::client(&config.limits),
+            stats: Stats::new(clock.clone(), config.limits.max_events),
+            started: clock.now_utc(),
             config: RwLock::new(config),
             filter: RwLock::new(Arc::new(FilterEngine::empty())),
             domains: RwLock::new(Arc::new(DomainSet::new())),
-            paths,
+            store,
+            clock,
             ca,
-            stats: Stats::new(),
-            http: lists::client(),
-            started: OffsetDateTime::now_utc(),
             auth,
         }))
     }
@@ -99,17 +115,12 @@ impl AppState {
     ///
     /// Listener addresses are not re-bound; changing those needs a restart.
     pub async fn set_config(&self, config: Config) -> Result<()> {
-        config.save(&self.paths.config())?;
-        let sources: Vec<_> = config
-            .dns
-            .blocklists
-            .iter()
-            .chain(config.filtering.lists.iter())
-            .cloned()
-            .collect();
+        config.validate()?;
+        self.store.save_config(&config)?;
+        let sources = config.list_sources();
         *self.config.write() = config;
 
-        lists::prune_cache(&self.paths, &sources);
+        lists::prune_cache(self.store.as_ref(), &sources);
         self.reload().await;
         Ok(())
     }
@@ -117,10 +128,10 @@ impl AppState {
     /// Rebuilds the domain set and filter engine from the on-disk cache.
     pub async fn reload(&self) {
         let config = self.config();
-        let paths = self.paths.clone();
+        let store = self.store.clone();
 
-        let dns_lists = lists::load_cached(&paths, &config.dns.blocklists);
-        let filter_lists = lists::load_cached(&paths, &config.filtering.lists);
+        let dns_lists = lists::load_cached(store.as_ref(), &config.dns.blocklists);
+        let filter_lists = lists::load_cached(store.as_ref(), &config.filtering.lists);
 
         // Parsing full filter lists takes seconds of CPU, so keep it off the
         // async runtime's worker threads.
@@ -172,8 +183,20 @@ impl AppState {
     /// Downloads every enabled list, then rebuilds.
     pub async fn refresh_lists(&self) {
         let config = self.config();
-        let dns = lists::refresh(&self.http, &self.paths, &config.dns.blocklists).await;
-        let filters = lists::refresh(&self.http, &self.paths, &config.filtering.lists).await;
+        let dns = lists::refresh(
+            &self.http,
+            self.store.as_ref(),
+            &config.dns.blocklists,
+            &config.limits,
+        )
+        .await;
+        let filters = lists::refresh(
+            &self.http,
+            self.store.as_ref(),
+            &config.filtering.lists,
+            &config.limits,
+        )
+        .await;
         self.reload().await;
         self.refresh_statuses(Some(dns), Some(filters));
     }
@@ -183,8 +206,22 @@ impl AppState {
     fn refresh_statuses(&self, dns: Option<Vec<ListStatus>>, filters: Option<Vec<ListStatus>>) {
         let config = self.config();
         let mut status = self.list_status.write();
-        status.dns = dns.unwrap_or_else(|| lists::statuses(&self.paths, &config.dns.blocklists));
-        status.filters =
-            filters.unwrap_or_else(|| lists::statuses(&self.paths, &config.filtering.lists));
+        status.dns =
+            dns.unwrap_or_else(|| lists::statuses(self.store.as_ref(), &config.dns.blocklists));
+        status.filters = filters
+            .unwrap_or_else(|| lists::statuses(self.store.as_ref(), &config.filtering.lists));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn for_tests_builds_state_on_the_memory_store() {
+        crate::testkit::install_crypto();
+        let state = AppState::for_tests().unwrap();
+        assert_eq!(state.store.describe(), "memory");
+        assert!(state.config().limits.max_events > 0);
     }
 }

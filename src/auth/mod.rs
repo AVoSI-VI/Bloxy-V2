@@ -5,7 +5,9 @@ pub(crate) mod cli;
 pub(crate) mod lockout;
 pub(crate) mod session;
 
-use anyhow::{Context, Result};
+use std::sync::Arc;
+
+use anyhow::Result;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -14,10 +16,11 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use crate::ca;
-use crate::config::{write_json_atomic, Paths};
+use crate::clock::Clock;
+use crate::config::LimitsConfig;
+use crate::store::Store;
 
-/// Same minimum the password-change API will enforce.
-pub(crate) const MIN_PASSWORD_CHARS: usize = 8;
+pub(crate) use crate::config::MIN_PASSWORD_CHARS;
 
 /// Compared when no API token is stored, so that case does the same SHA-256
 /// work as a wrong token. 64 hex characters, the length of a real hash.
@@ -31,21 +34,6 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// A missing file is a fresh install: no password and no token.
-    pub fn load_or_default(paths: &Paths) -> Result<Self> {
-        let path = paths.admin_auth();
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
-    }
-
-    pub fn save(&self, paths: &Paths) -> Result<()> {
-        write_json_atomic(&paths.admin_auth(), self)
-    }
-
     /// Constant-time token check. A missing token is compared with a dummy
     /// hash of the same length, so the two answers take the same path.
     pub fn accepts_token(&self, presented: &str) -> bool {
@@ -57,19 +45,29 @@ impl Credentials {
 
 /// Password hash, API token hash, and the in-memory session and lockout state.
 pub struct AuthState {
-    paths: Paths,
+    store: Arc<dyn Store>,
     credentials: RwLock<Credentials>,
     pub sessions: session::Store,
     pub lockout: lockout::Tracker,
+    pub login_failure_delay: std::time::Duration,
 }
 
 impl AuthState {
-    pub fn load(paths: &Paths) -> Result<Self> {
+    pub fn load(
+        store: Arc<dyn Store>,
+        clock: Arc<dyn Clock>,
+        limits: &LimitsConfig,
+    ) -> Result<Self> {
         Ok(Self {
-            credentials: RwLock::new(Credentials::load_or_default(paths)?),
-            sessions: session::Store::new(),
-            lockout: lockout::Tracker::new(),
-            paths: paths.clone(),
+            credentials: RwLock::new(store.load_credentials()?),
+            sessions: session::Store::new(
+                clock.clone(),
+                limits.session_idle(),
+                limits.max_sessions,
+            ),
+            lockout: lockout::Tracker::new(clock, limits.lockout_failures, limits.lockout_window()),
+            login_failure_delay: limits.login_failure_delay(),
+            store,
         })
     }
 
@@ -80,7 +78,7 @@ impl AuthState {
     /// Writes the file, then swaps the in-memory copy. A failed write leaves
     /// the previous credentials in place.
     pub fn set_credentials(&self, credentials: Credentials) -> Result<()> {
-        credentials.save(&self.paths)?;
+        self.store.save_credentials(&credentials)?;
         *self.credentials.write() = credentials;
         Ok(())
     }
@@ -111,7 +109,7 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 /// `(token text, sha256 hex)`. The text is `bloxy_` plus 32 random bytes.
 pub fn new_api_token() -> (String, String) {
     let bytes: [u8; 32] = rand::random();
-    let token = format!("bloxy_{}", ca::hex(&bytes));
+    let token = format!("{}{}", crate::config::TOKEN_PREFIX, ca::hex(&bytes));
     let hash = ca::hex(&ca::sha256(token.as_bytes()));
     (token, hash)
 }
@@ -125,6 +123,12 @@ pub fn token_matches(hash_hex: &str, presented: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::ManualClock;
+    use crate::store::{MemStore, Store};
+
+    fn store() -> Arc<MemStore> {
+        Arc::new(MemStore::new())
+    }
 
     #[test]
     fn password_hash_verifies_and_rejects_a_wrong_password() {
@@ -164,10 +168,8 @@ mod tests {
 
     #[test]
     fn credentials_round_trip_and_a_missing_file_is_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path().to_path_buf());
-
-        let loaded = Credentials::load_or_default(&paths).unwrap();
+        let store = store();
+        let loaded = store.load_credentials().unwrap();
         assert!(loaded.password_hash.is_none());
         assert!(loaded.api_token_hash.is_none());
 
@@ -175,17 +177,17 @@ mod tests {
             password_hash: Some("$argon2id$example".into()),
             api_token_hash: Some("ab".repeat(32)),
         };
-        credentials.save(&paths).unwrap();
-        let loaded = Credentials::load_or_default(&paths).unwrap();
+        store.save_credentials(&credentials).unwrap();
+        let loaded = store.load_credentials().unwrap();
         assert_eq!(loaded.password_hash, credentials.password_hash);
         assert_eq!(loaded.api_token_hash, credentials.api_token_hash);
     }
 
     #[test]
     fn set_credentials_saves_before_it_swaps() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path().to_path_buf());
-        let auth = AuthState::load(&paths).unwrap();
+        let store = store();
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::new());
+        let auth = AuthState::load(store.clone(), clock, &LimitsConfig::default()).unwrap();
         assert!(auth.credentials().password_hash.is_none());
 
         auth.set_credentials(Credentials {
@@ -198,7 +200,12 @@ mod tests {
             auth.credentials().password_hash.as_deref(),
             Some("stored-hash")
         );
-        let reloaded = AuthState::load(&paths).unwrap();
+        let reloaded = AuthState::load(
+            store,
+            Arc::new(ManualClock::new()),
+            &LimitsConfig::default(),
+        )
+        .unwrap();
         assert_eq!(
             reloaded.credentials().password_hash.as_deref(),
             Some("stored-hash")

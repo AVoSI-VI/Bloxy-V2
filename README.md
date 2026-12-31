@@ -172,6 +172,9 @@ which caps what a compression bomb can cost.
 
 `data/config.json` is written on first run and is fully editable from the web
 interface. Editing it by hand works too, but bloxy only reads it at startup.
+Operational limits live under `limits` and take effect after a restart. Bloxy
+refuses to start if `config.json` fails validation, or if only one of the two
+CA files is present.
 
 Most changes apply immediately: adding a domain, editing rules, or toggling a
 list rebuilds the engines in the background while requests keep being served.
@@ -201,7 +204,9 @@ the interface says so when you save.
 ```
 src/
   main.rs       startup, CLI, service supervision
-  config.rs     configuration schema and on-disk layout
+  clock.rs      injectable clock
+  config/       configuration schema, limits, validation
+  store/        Store trait, disk and in-memory backends
   state.rs      shared state; hot-swaps the engines on reload
   ca.rs         CA generation and per-host certificate minting
   dns.rs        DNS listeners, blackhole responses, upstream forwarding

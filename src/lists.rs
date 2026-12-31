@@ -3,19 +3,12 @@
 //! Lists are cached on disk so a restart (or an offline start) does not need
 //! the network. A failed refresh never discards a good cached copy.
 
-use std::path::Path;
-use std::time::Duration;
-
 use futures::stream::{self, StreamExt};
 use serde::Serialize;
 
-use crate::config::{ListSource, Paths};
-
-/// How many lists to download at once.
-const CONCURRENCY: usize = 6;
-const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
-/// Guards against a mis-typed URL pulling down something enormous.
-const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
+use crate::clock::rfc3339;
+use crate::config::{LimitsConfig, ListSource};
+use crate::store::Store;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ListStatus {
@@ -31,9 +24,9 @@ pub struct ListStatus {
     pub error: Option<String>,
 }
 
-pub fn client() -> reqwest::Client {
+pub fn client(limits: &LimitsConfig) -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
+        .timeout(limits.list_fetch_timeout())
         .user_agent(concat!("bloxy/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("static reqwest client configuration is valid")
@@ -43,18 +36,19 @@ pub fn client() -> reqwest::Client {
 /// alone but still reported.
 pub async fn refresh(
     http: &reqwest::Client,
-    paths: &Paths,
+    store: &dyn Store,
     sources: &[ListSource],
+    limits: &LimitsConfig,
 ) -> Vec<ListStatus> {
     // Built as a plain loop rather than `.map()`: a closure returning a
     // borrowing future cannot be inferred as higher-ranked here.
     let mut pending = Vec::with_capacity(sources.len());
     for source in sources {
-        pending.push(refresh_one(http, paths, source));
+        pending.push(refresh_one(http, store, source, limits));
     }
 
     let results = stream::iter(pending)
-        .buffer_unordered(CONCURRENCY)
+        .buffer_unordered(limits.list_fetch_concurrency)
         .collect::<Vec<_>>()
         .await;
 
@@ -70,47 +64,49 @@ pub async fn refresh(
         .collect()
 }
 
-async fn refresh_one(http: &reqwest::Client, paths: &Paths, source: &ListSource) -> ListStatus {
+async fn refresh_one(
+    http: &reqwest::Client,
+    store: &dyn Store,
+    source: &ListSource,
+    limits: &LimitsConfig,
+) -> ListStatus {
     if !source.enabled {
-        return status(paths, source, None);
+        return status(store, source, None);
     }
 
-    match fetch_one(http, paths, source).await {
-        Ok(()) => status(paths, source, None),
+    match fetch_one(http, store, source, limits).await {
+        Ok(()) => status(store, source, None),
         Err(error) => {
             tracing::warn!(url = %source.url, %error, "list refresh failed");
-            status(paths, source, Some(error.to_string()))
+            status(store, source, Some(error.to_string()))
         }
     }
 }
 
 async fn fetch_one(
     http: &reqwest::Client,
-    paths: &Paths,
+    store: &dyn Store,
     source: &ListSource,
+    limits: &LimitsConfig,
 ) -> anyhow::Result<()> {
     let response = http.get(&source.url).send().await?.error_for_status()?;
 
     if let Some(length) = response.content_length() {
         anyhow::ensure!(
-            length <= MAX_LIST_BYTES,
-            "list is {length} bytes, over the {MAX_LIST_BYTES} byte limit"
+            length <= limits.list_max_bytes,
+            "list is {length} bytes, over the {} byte limit",
+            limits.list_max_bytes
         );
     }
 
     let body = response.text().await?;
     anyhow::ensure!(
-        body.len() as u64 <= MAX_LIST_BYTES,
-        "list is over the {MAX_LIST_BYTES} byte limit"
+        body.len() as u64 <= limits.list_max_bytes,
+        "list is over the {} byte limit",
+        limits.list_max_bytes
     );
 
-    let path = paths.cached_list(&source.url);
-    std::fs::create_dir_all(paths.cache_dir())?;
-
-    // Write via a sibling temp file so readers never see a partial list.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, body.as_bytes())?;
-    std::fs::rename(&tmp, &path)?;
+    store.write_list(&source.url, body.as_bytes())?;
 
     tracing::info!(name = %source.name, bytes = body.len(), "list updated");
     Ok(())
@@ -118,39 +114,35 @@ async fn fetch_one(
 
 /// Reads the cached text of every enabled source, skipping any that have never
 /// been downloaded.
-pub fn load_cached(paths: &Paths, sources: &[ListSource]) -> Vec<(String, String)> {
+pub fn load_cached(store: &dyn Store, sources: &[ListSource]) -> Vec<(String, String)> {
     sources
         .iter()
         .filter(|source| source.enabled)
-        .filter_map(|source| {
-            let path = paths.cached_list(&source.url);
-            match std::fs::read_to_string(&path) {
-                Ok(text) => Some((source.name.clone(), text)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    tracing::debug!(name = %source.name, "no cached copy yet");
-                    None
-                }
-                Err(error) => {
-                    tracing::warn!(name = %source.name, %error, "could not read cached list");
-                    None
-                }
+        .filter_map(|source| match store.read_list(&source.url) {
+            Ok(Some(text)) => Some((source.name.clone(), text)),
+            Ok(None) => {
+                tracing::debug!(name = %source.name, "no cached copy yet");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(name = %source.name, %error, "could not read cached list");
+                None
             }
         })
         .collect()
 }
 
-pub fn statuses(paths: &Paths, sources: &[ListSource]) -> Vec<ListStatus> {
+pub fn statuses(store: &dyn Store, sources: &[ListSource]) -> Vec<ListStatus> {
     sources
         .iter()
-        .map(|source| status(paths, source, None))
+        .map(|source| status(store, source, None))
         .collect()
 }
 
-fn status(paths: &Paths, source: &ListSource, error: Option<String>) -> ListStatus {
-    let path = paths.cached_list(&source.url);
-    let (bytes, updated) = match std::fs::metadata(&path) {
-        Ok(meta) => (meta.len(), modified_at(&meta)),
-        Err(_) => (0, None),
+fn status(store: &dyn Store, source: &ListSource, error: Option<String>) -> ListStatus {
+    let (bytes, updated) = match store.list_meta(&source.url) {
+        Ok(Some(meta)) => (meta.bytes, Some(rfc3339(meta.modified))),
+        _ => (0, None),
     };
 
     ListStatus {
@@ -163,33 +155,15 @@ fn status(paths: &Paths, source: &ListSource, error: Option<String>) -> ListStat
     }
 }
 
-fn modified_at(meta: &std::fs::Metadata) -> Option<String> {
-    let modified = meta.modified().ok()?;
-    time::OffsetDateTime::from(modified)
-        .format(&time::format_description::well_known::Rfc3339)
-        .ok()
-}
-
 /// Removes cache files that no longer belong to any configured source.
-pub fn prune_cache(paths: &Paths, sources: &[ListSource]) {
-    let keep: std::collections::HashSet<std::path::PathBuf> = sources
-        .iter()
-        .map(|source| paths.cached_list(&source.url))
-        .collect();
-
-    let Ok(entries) = std::fs::read_dir(paths.cache_dir()) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("txt") && !keep.contains(&path) {
-            let _ = std::fs::remove_file(&path);
-        }
+pub fn prune_cache(store: &dyn Store, sources: &[ListSource]) {
+    let keep: Vec<&str> = sources.iter().map(|source| source.url.as_str()).collect();
+    if let Err(error) = store.prune_lists(&keep) {
+        tracing::warn!(%error, "could not prune the list cache");
     }
 }
 
-/// True when the cache directory holds a copy of this URL.
-pub fn is_cached(paths: &Paths, url: &str) -> bool {
-    Path::new(&paths.cached_list(url)).exists()
+/// True when the cache holds a copy of this URL.
+pub fn is_cached(store: &dyn Store, url: &str) -> bool {
+    matches!(store.list_meta(url), Ok(Some(_)))
 }

@@ -2,6 +2,7 @@
 
 mod auth;
 mod ca;
+mod clock;
 mod config;
 mod dns;
 mod domains;
@@ -11,6 +12,7 @@ mod lists;
 mod proxy;
 mod state;
 mod stats;
+mod store;
 #[cfg(test)]
 mod testkit;
 mod web;
@@ -21,8 +23,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use crate::config::Paths;
+use crate::clock::SystemClock;
 use crate::state::AppState;
+use crate::store::FsStore;
 
 #[derive(Debug, Parser)]
 #[command(name = "bloxy", version, about, long_about = None)]
@@ -76,12 +79,12 @@ fn main() -> Result<()> {
 }
 
 async fn run(args: Args) -> Result<()> {
-    let paths = Paths::new(args.data_dir);
-    let state = AppState::new(paths).await?;
+    let store = Arc::new(FsStore::open(args.data_dir)?);
+    let state = AppState::new(store, Arc::new(SystemClock)).await?;
     let config = state.config();
 
     tracing::info!(
-        data_dir = %state.paths.root.display(),
+        data_dir = %state.store.describe(),
         "CA fingerprint SHA-256 {}",
         state.ca.fingerprint()
     );
@@ -137,13 +140,12 @@ async fn run(args: Args) -> Result<()> {
 /// Password and token commands stay out of the runtime. Building `AppState`
 /// reloads every cached list, and these flags need only the credentials file.
 fn store_credentials(args: &Args) -> Result<()> {
-    let paths = Paths::new(args.data_dir.clone());
-    paths.ensure().context("preparing the data directory")?;
+    let store = FsStore::open(args.data_dir.clone()).context("preparing the data directory")?;
     if args.set_admin_password {
-        auth::cli::set_password(&paths)?;
+        auth::cli::set_password(&store)?;
     }
     if args.new_api_token {
-        auth::cli::new_token(&paths)?;
+        auth::cli::new_token(&store)?;
     }
     Ok(())
 }
@@ -171,10 +173,8 @@ fn labelled(service: &'static str, result: Result<()>) -> Result<()> {
 fn has_any_cached_list(state: &Arc<AppState>) -> bool {
     let config = state.config();
     config
-        .dns
-        .blocklists
+        .list_sources()
         .iter()
-        .chain(config.filtering.lists.iter())
         .filter(|source| source.enabled)
-        .any(|source| lists::is_cached(&state.paths, &source.url))
+        .any(|source| lists::is_cached(state.store.as_ref(), &source.url))
 }

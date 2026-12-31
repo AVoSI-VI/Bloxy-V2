@@ -9,7 +9,6 @@ use axum::http::{header, HeaderMap};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::auth::lockout::LOGIN_FAILURE_DELAY;
 use crate::auth::session;
 use crate::error::Error;
 use crate::state::AppState;
@@ -53,7 +52,7 @@ pub async fn require_auth(
         }
         state.auth.lockout.record_failure(ip);
         tracing::warn!(%ip, "rejected admin API token");
-        return invalid_credentials().await;
+        return invalid_credentials(state.auth.login_failure_delay).await;
     }
 
     Error::AuthRequired.into_response()
@@ -85,7 +84,7 @@ pub(super) fn locked_out(retry_after: Duration) -> Response {
     Error::rate_limited(retry_after).into_response()
 }
 
-pub(super) async fn invalid_credentials() -> Response {
-    tokio::time::sleep(LOGIN_FAILURE_DELAY).await;
+pub(super) async fn invalid_credentials(delay: std::time::Duration) -> Response {
+    tokio::time::sleep(delay).await;
     Error::AuthInvalid.into_response()
 }

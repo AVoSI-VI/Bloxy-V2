@@ -22,7 +22,7 @@ use crate::stats::{Action, Source};
 
 /// The largest DNS message accepted over UDP. Beyond this, clients are
 /// expected to retry over TCP.
-const UDP_BUFFER: usize = 4096;
+const UDP_BUFFER: usize = crate::config::DNS_UDP_QUERY_BUFFER;
 /// A TCP DNS message is length-prefixed with a u16, so this is the hard cap.
 const TCP_BUFFER: usize = u16::MAX as usize;
 

@@ -5,9 +5,7 @@
 //! to a host costs nothing.
 
 use std::net::IpAddr;
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use moka::sync::Cache;
@@ -17,17 +15,11 @@ use rcgen::{
 };
 use rustls::ServerConfig;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use time::{Duration as TimeDuration, OffsetDateTime};
+use time::Duration as TimeDuration;
 
-/// How long minted leaf certificates stay valid.
-const LEAF_VALIDITY_DAYS: i64 = 365;
-/// How long the CA itself stays valid.
-const CA_VALIDITY_DAYS: i64 = 3650;
-/// Backdated slightly to tolerate clock skew between the proxy and clients.
-const LEAF_BACKDATE_HOURS: i64 = 24;
-
-const MAX_CACHED_HOSTS: u64 = 4096;
-const CACHE_TTL: Duration = Duration::from_secs(60 * 60 * 24);
+use crate::clock::Clock;
+use crate::config::{LimitsConfig, CA_VALIDITY_DAYS, LEAF_BACKDATE_HOURS, LEAF_VALIDITY_DAYS};
+use crate::store::{CaMaterial, Store};
 
 pub struct CertAuthority {
     issuer: Issuer<'static, KeyPair>,
@@ -39,30 +31,28 @@ pub struct CertAuthority {
     leaf_key: KeyPair,
     leaf_key_der: PrivateKeyDer<'static>,
     cache: Cache<String, Arc<ServerConfig>>,
+    clock: Arc<dyn Clock>,
 }
 
 impl CertAuthority {
-    /// Loads the CA from disk, generating and persisting a new one if either
-    /// file is missing.
-    pub fn load_or_create(cert_path: &Path, key_path: &Path) -> Result<Self> {
-        let (ca_pem, key_pem) = if cert_path.exists() && key_path.exists() {
-            (
-                std::fs::read_to_string(cert_path)
-                    .with_context(|| format!("reading CA certificate {}", cert_path.display()))?,
-                std::fs::read_to_string(key_path)
-                    .with_context(|| format!("reading CA key {}", key_path.display()))?,
-            )
-        } else {
-            let (cert_pem, key_pem) = generate_ca()?;
-            if let Some(parent) = cert_path.parent() {
-                std::fs::create_dir_all(parent)?;
+    /// Loads the CA from the store, generating and persisting a new one if
+    /// neither file exists. Exactly one file present is an error.
+    pub fn load_or_create(
+        store: &dyn Store,
+        clock: Arc<dyn Clock>,
+        limits: &LimitsConfig,
+    ) -> Result<Self> {
+        let (ca_pem, key_pem) = match store.load_ca()? {
+            Some(material) => (material.cert_pem, material.key_pem),
+            None => {
+                let (cert_pem, key_pem) = generate_ca(clock.as_ref())?;
+                store.save_ca(&CaMaterial {
+                    cert_pem: cert_pem.clone(),
+                    key_pem: key_pem.clone(),
+                })?;
+                tracing::info!(store = %store.describe(), "generated a new certificate authority");
+                (cert_pem, key_pem)
             }
-            std::fs::write(cert_path, &cert_pem)
-                .with_context(|| format!("writing CA certificate {}", cert_path.display()))?;
-            write_private_key(key_path, &key_pem)
-                .with_context(|| format!("writing CA key {}", key_path.display()))?;
-            tracing::info!(path = %cert_path.display(), "generated a new certificate authority");
-            (cert_pem, key_pem)
         };
 
         let ca_key = KeyPair::from_pem(&key_pem).context("parsing CA private key")?;
@@ -80,9 +70,10 @@ impl CertAuthority {
             leaf_key,
             leaf_key_der,
             cache: Cache::builder()
-                .max_capacity(MAX_CACHED_HOSTS)
-                .time_to_live(CACHE_TTL)
+                .max_capacity(limits.cert_cache_hosts)
+                .time_to_live(limits.cert_cache_ttl())
                 .build(),
+            clock,
         })
     }
 
@@ -151,8 +142,8 @@ impl CertAuthority {
 
         let mut params = CertificateParams::default();
         params.subject_alt_names = vec![san];
-        params.not_before = OffsetDateTime::now_utc() - TimeDuration::hours(LEAF_BACKDATE_HOURS);
-        params.not_after = OffsetDateTime::now_utc() + TimeDuration::days(LEAF_VALIDITY_DAYS);
+        params.not_before = self.clock.now_utc() - TimeDuration::hours(LEAF_BACKDATE_HOURS);
+        params.not_after = self.clock.now_utc() + TimeDuration::days(LEAF_VALIDITY_DAYS);
         params.serial_number = Some(SerialNumber::from(rand::random::<u64>()));
         params.is_ca = IsCa::NoCa;
         params.key_usages = vec![
@@ -172,13 +163,13 @@ impl CertAuthority {
     }
 }
 
-fn generate_ca() -> Result<(String, String)> {
+fn generate_ca(clock: &dyn Clock) -> Result<(String, String)> {
     let key = KeyPair::generate().context("generating CA key pair")?;
 
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    params.not_before = OffsetDateTime::now_utc() - TimeDuration::hours(LEAF_BACKDATE_HOURS);
-    params.not_after = OffsetDateTime::now_utc() + TimeDuration::days(CA_VALIDITY_DAYS);
+    params.not_before = clock.now_utc() - TimeDuration::hours(LEAF_BACKDATE_HOURS);
+    params.not_after = clock.now_utc() + TimeDuration::days(CA_VALIDITY_DAYS);
     params.serial_number = Some(SerialNumber::from(rand::random::<u64>()));
     params.key_usages = vec![
         KeyUsagePurpose::KeyCertSign,
@@ -193,20 +184,6 @@ fn generate_ca() -> Result<(String, String)> {
 
     let cert = params.self_signed(&key).context("self-signing CA")?;
     Ok((cert.pem(), key.serialize_pem()))
-}
-
-/// Writes a private key with owner-only permissions where the platform
-/// supports it.
-fn write_private_key(path: &Path, contents: &str) -> Result<()> {
-    std::fs::write(path, contents)?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-
-    Ok(())
 }
 
 fn pem_to_der(pem: &str) -> Result<CertificateDer<'static>> {
@@ -231,18 +208,21 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::SystemClock;
+    use crate::store::MemStore;
 
-    fn test_ca(dir: &Path) -> CertAuthority {
-        CertAuthority::load_or_create(&dir.join("ca.crt"), &dir.join("ca.key")).unwrap()
+    fn test_ca(store: &MemStore) -> CertAuthority {
+        CertAuthority::load_or_create(store, Arc::new(SystemClock), &LimitsConfig::default())
+            .unwrap()
     }
 
     #[test]
     fn generates_then_reloads_the_same_ca() {
         crate::testkit::install_crypto();
-        let dir = tempfile::tempdir().unwrap();
+        let store = MemStore::new();
 
-        let first = test_ca(dir.path());
-        let second = test_ca(dir.path());
+        let first = test_ca(&store);
+        let second = test_ca(&store);
         assert_eq!(first.ca_pem(), second.ca_pem());
         assert_eq!(first.fingerprint(), second.fingerprint());
 
@@ -260,8 +240,8 @@ mod tests {
     #[test]
     fn mints_certificates_for_hosts_and_ip_literals() {
         crate::testkit::install_crypto();
-        let dir = tempfile::tempdir().unwrap();
-        let ca = test_ca(dir.path());
+        let store = MemStore::new();
+        let ca = test_ca(&store);
 
         assert!(ca.server_config_for("example.com").is_ok());
         assert!(ca.server_config_for("127.0.0.1").is_ok());
@@ -275,8 +255,8 @@ mod tests {
     #[test]
     fn caches_by_host() {
         crate::testkit::install_crypto();
-        let dir = tempfile::tempdir().unwrap();
-        let ca = test_ca(dir.path());
+        let store = MemStore::new();
+        let ca = test_ca(&store);
 
         let first = ca.server_config_for("example.com").unwrap();
         let second = ca.server_config_for("EXAMPLE.com").unwrap();

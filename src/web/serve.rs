@@ -124,12 +124,12 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio_rustls::TlsConnector;
 
-    use crate::config::{Config, Paths};
+    use crate::config::Config;
     use crate::state::AppState;
+    use crate::store::{MemStore, Store};
 
     struct Server {
         task: tokio::task::JoinHandle<()>,
-        _dir: tempfile::TempDir,
     }
 
     impl Drop for Server {
@@ -140,25 +140,23 @@ mod tests {
 
     fn boot(tls: bool) -> (SocketAddr, Arc<AppState>, Server) {
         crate::testkit::install_crypto();
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path().to_path_buf());
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = probe.local_addr().unwrap();
         drop(probe);
 
-        paths.ensure().unwrap();
+        let store = Arc::new(MemStore::new());
         let mut config = Config::default();
         config.admin.listen = addr;
         config.admin.tls_enabled = tls;
-        config.save(&paths.config()).unwrap();
-        let state = AppState::for_tests(paths).unwrap();
+        store.save_config(&config).unwrap();
+        let state = AppState::create_for_tests(store).unwrap();
 
         let app = super::super::router(state.clone());
         let task_state = state.clone();
         let task = tokio::spawn(async move {
             super::run(task_state, app).await.expect("admin listener");
         });
-        (addr, state, Server { task, _dir: dir })
+        (addr, state, Server { task })
     }
 
     async fn connect(addr: SocketAddr) -> TcpStream {

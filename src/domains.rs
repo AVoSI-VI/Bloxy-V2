@@ -64,7 +64,7 @@ fn suffixes(host: &str) -> impl Iterator<Item = &str> {
 
 /// Lowercases, strips a trailing root dot, and rejects anything that is not a
 /// plausible hostname (blocklists are full of junk lines).
-fn normalise(domain: &str) -> Option<String> {
+pub(crate) fn normalise(domain: &str) -> Option<String> {
     let domain = domain.trim().trim_end_matches('.');
     if domain.is_empty() || domain.len() > 253 {
         return None;

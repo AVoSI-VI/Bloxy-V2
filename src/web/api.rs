@@ -39,7 +39,7 @@ pub(super) async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
 
     Json(Status {
         version: env!("CARGO_PKG_VERSION"),
-        uptime_seconds: (time::OffsetDateTime::now_utc() - state.started).whole_seconds(),
+        uptime_seconds: (state.clock.now_utc() - state.started).whole_seconds(),
         counters: state.stats.snapshot(),
         blocked_domains: domains.blocked_count(),
         allowed_domains: domains.allowed_count(),
@@ -72,6 +72,9 @@ pub(super) async fn put_config(
     State(state): State<Arc<AppState>>,
     JsonBody(config): JsonBody<Config>,
 ) -> Result<Json<ConfigSaved>, Error> {
+    config
+        .validate()
+        .map_err(|error| Error::invalid_input(error.to_string()))?;
     let previous = state.config();
     let restart_required = restart_required(&previous, &config);
 
@@ -117,14 +120,18 @@ pub(super) struct EventQuery {
 }
 
 fn default_limit() -> usize {
-    200
+    crate::config::DEFAULT_EVENT_LIMIT
 }
 
 pub(super) async fn events(
     State(state): State<Arc<AppState>>,
     Query(query): Query<EventQuery>,
 ) -> impl IntoResponse {
-    Json(state.stats.recent(query.limit.min(2000)))
+    Json(
+        state
+            .stats
+            .recent(query.limit.min(state.config().limits.max_events)),
+    )
 }
 
 pub(super) async fn clear_events(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -159,14 +166,9 @@ pub(super) async fn edit_domain(
     State(state): State<Arc<AppState>>,
     JsonBody(edit): JsonBody<DomainEdit>,
 ) -> Result<Json<serde_json::Value>, Error> {
-    let domain = edit
-        .domain
-        .trim()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if domain.is_empty() {
-        return Err(Error::invalid_input("domain must not be empty"));
-    }
+    let Some(domain) = crate::domains::normalise(&edit.domain) else {
+        return Err(Error::invalid_input("domain is not a valid host name"));
+    };
 
     let mut config = state.config();
     let target = match edit.list {

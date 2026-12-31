@@ -82,7 +82,7 @@ pub(super) async fn login(
     if !accepted {
         state.auth.lockout.record_failure(ip);
         tracing::warn!(%ip, "admin login failed");
-        return guard::invalid_credentials().await;
+        return guard::invalid_credentials(state.auth.login_failure_delay).await;
     }
 
     state.auth.lockout.clear(ip);
@@ -152,7 +152,7 @@ pub(super) async fn change_password(
     if !accepted {
         state.auth.lockout.record_failure(ip);
         tracing::warn!(%ip, "admin password change rejected");
-        return guard::invalid_credentials().await;
+        return guard::invalid_credentials(state.auth.login_failure_delay).await;
     }
 
     if body.new.chars().count() < MIN_PASSWORD_CHARS {

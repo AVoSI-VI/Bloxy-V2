@@ -7,9 +7,9 @@ use crate::web::testkit::{get, post_json, router_with, text, with_header, PASSWO
 #[tokio::test]
 async fn session_and_bearer_token_pass_the_gate() {
     let mut api_token = String::new();
-    let (_dir, app) = router_with(|paths| {
-        crate::auth::cli::store_password(paths, PASSWORD).unwrap();
-        api_token = crate::auth::cli::store_new_token(paths).unwrap();
+    let (_store, app) = router_with(|store| {
+        crate::auth::cli::store_password(store, PASSWORD).unwrap();
+        api_token = crate::auth::cli::store_new_token(store).unwrap();
     });
 
     let page = app.clone().oneshot(get("/")).await.unwrap();
@@ -138,11 +138,10 @@ async fn session_and_bearer_token_pass_the_gate() {
 
 #[tokio::test]
 async fn auth_required_off_lets_status_through() {
-    let (_dir, app) = router_with(|paths| {
-        paths.ensure().unwrap();
+    let (_store, app) = router_with(|store| {
         let mut config = Config::default();
         config.admin.auth_required = false;
-        config.save(&paths.config()).unwrap();
+        crate::store::Store::save_config(store, &config).unwrap();
     });
 
     let status = app.oneshot(get("/api/v1/status")).await.unwrap();
@@ -151,7 +150,7 @@ async fn auth_required_off_lets_status_through() {
 
 #[tokio::test]
 async fn login_without_a_password_is_forbidden() {
-    let (_dir, app) = router_with(|_| {});
+    let (_store, app) = router_with(|_| {});
 
     let login = app
         .oneshot(post_json(
@@ -166,12 +165,11 @@ async fn login_without_a_password_is_forbidden() {
 
 #[tokio::test]
 async fn tls_enabled_marks_the_session_cookie_secure() {
-    let (_dir, app) = router_with(|paths| {
-        crate::auth::cli::store_password(paths, PASSWORD).unwrap();
-        paths.ensure().unwrap();
+    let (_store, app) = router_with(|store| {
+        crate::auth::cli::store_password(store, PASSWORD).unwrap();
         let mut config = Config::default();
         config.admin.tls_enabled = true;
-        config.save(&paths.config()).unwrap();
+        crate::store::Store::save_config(store, &config).unwrap();
     });
 
     let state = text(
