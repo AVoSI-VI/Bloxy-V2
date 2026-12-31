@@ -18,7 +18,7 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
 use crate::config::BlockResponse;
 use crate::state::AppState;
-use crate::stats::{Action, Source};
+use crate::stats::Source;
 
 /// The largest DNS message accepted over UDP. Beyond this, clients are
 /// expected to retry over TCP.
@@ -147,13 +147,9 @@ async fn handle_query(state: &AppState, query: &[u8], client: SocketAddr) -> Opt
 
     if state.domains().is_blocked(host) {
         let config = state.config();
-        state.stats.record(
-            Source::Dns,
-            Action::Blocked,
-            &client.ip().to_string(),
-            host,
-            "DNS blocklist",
-        );
+        state
+            .stats
+            .record_blocked(Source::Dns, &client.ip().to_string(), host, "DNS blocklist");
 
         let response = blocked_response(
             &request,
@@ -171,13 +167,7 @@ async fn handle_query(state: &AppState, query: &[u8], client: SocketAddr) -> Opt
         };
     }
 
-    state.stats.record(
-        Source::Dns,
-        Action::Allowed,
-        &client.ip().to_string(),
-        host,
-        "",
-    );
+    state.stats.record_allowed(Source::Dns);
 
     forward(state, query).await
 }

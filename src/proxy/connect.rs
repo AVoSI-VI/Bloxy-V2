@@ -8,7 +8,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 
 use super::body::{empty_body, simple, ProxyBody};
-use super::target::{host_matches_any, Origin};
+use super::target::Origin;
 use super::Session;
 
 // ---------------------------------------------------------------- CONNECT
@@ -33,10 +33,8 @@ pub(super) async fn handle_connect(
         );
     }
 
-    let config = state.config();
-    let intercept = config.proxy.mitm_enabled
-        && port == 443
-        && !host_matches_any(&host, &config.proxy.mitm_bypass);
+    let intercept =
+        state.config().proxy.mitm_enabled && port == 443 && !state.bypass().is_blocked(&host);
 
     // The tunnel only exists after this response is written, so the rest runs
     // on the upgraded connection.

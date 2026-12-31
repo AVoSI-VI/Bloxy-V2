@@ -151,7 +151,7 @@ fn store_credentials(args: &Args) -> Result<()> {
 }
 
 fn warn_about_admin_auth(state: &AppState) {
-    let admin = state.config().admin;
+    let admin = state.config().admin.clone();
     if !admin.auth_required && !admin.listen.ip().is_loopback() {
         tracing::warn!(
             listen = %admin.listen,

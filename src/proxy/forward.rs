@@ -12,7 +12,7 @@ use super::headers::{header_contains, header_str, sanitise_response, strip_hop_b
 use super::target::{resolve_target, websocket_url};
 use super::Session;
 use crate::filter::{request_type_for, Decision};
-use crate::stats::{Action, Source};
+use crate::stats::Source;
 
 // ---------------------------------------------------------------- forwarding
 
@@ -21,7 +21,6 @@ pub(super) async fn forward(
     session: Arc<Session>,
 ) -> Response<ProxyBody> {
     let state = session.proxy.state.clone();
-    let client_ip = session.client.ip().to_string();
 
     let Some(target) = resolve_target(&req, session.intercepted.as_ref()) else {
         return simple(
@@ -31,7 +30,11 @@ pub(super) async fn forward(
     };
 
     if state.domains().is_blocked(&target.host) {
-        return super::blocked_by_domain(session.as_ref(), &client_ip, &target.url);
+        return super::blocked_by_domain(
+            session.as_ref(),
+            &session.client.ip().to_string(),
+            &target.url,
+        );
     }
 
     let is_websocket = header_contains(&req, UPGRADE, "websocket");
@@ -61,9 +64,12 @@ pub(super) async fn forward(
             .check(&match_url, &source_url, request_type, req.method().as_str())
         {
             Decision::Block { rule } => {
-                state
-                    .stats
-                    .record(Source::Proxy, Action::Blocked, &client_ip, &url, &rule);
+                state.stats.record_blocked(
+                    Source::Proxy,
+                    &session.client.ip().to_string(),
+                    &url,
+                    &rule,
+                );
                 return simple(StatusCode::FORBIDDEN, "blocked by bloxy (filter list)");
             }
             Decision::Rewrite { url: rewritten } => {
@@ -74,9 +80,7 @@ pub(super) async fn forward(
         }
     }
 
-    state
-        .stats
-        .record(Source::Proxy, Action::Allowed, &client_ip, &url, "");
+    state.stats.record_allowed(Source::Proxy);
 
     // Cosmetic filtering needs a body it can decompress and splice.
     let wants_cosmetics = config.filtering.enabled

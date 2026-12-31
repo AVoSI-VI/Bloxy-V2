@@ -129,10 +129,19 @@ function saveConfig({ immediate = false } = {}) {
         if (configRevision === revision) savedRevision = revision;
         setSaveState(result.restart_required ? "Saved (restart needed)" : "Saved", "saved");
         await refreshStatus();
+        resolve(true);
       } catch (error) {
         setSaveState(`Save failed: ${error.message}`, "failed");
+        // Keep the rejected edit from poisoning the next save.
+        try {
+          config = await api("/api/v1/config");
+          savedRevision = configRevision;
+          applyConfigToForm();
+        } catch (_) {
+          /* the next status poll will retry */
+        }
+        resolve(false);
       }
-      resolve();
     }, delay);
   });
 }

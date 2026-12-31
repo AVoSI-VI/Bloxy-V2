@@ -4,6 +4,7 @@
 //! wholesale on reload, so request handling never blocks on a rebuild and
 //! in-flight requests finish against the engine they started with.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -15,6 +16,7 @@ use crate::ca::CertAuthority;
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::domains::{self, DomainSet};
+use crate::error::Error;
 use crate::filter::FilterEngine;
 use crate::lists::{self, ListStatus};
 use crate::stats::Stats;
@@ -29,16 +31,65 @@ pub struct AppState {
     pub started: OffsetDateTime,
     pub auth: AuthState,
 
-    config: RwLock<Config>,
+    config: RwLock<Arc<Config>>,
     filter: RwLock<Arc<FilterEngine>>,
     domains: RwLock<Arc<DomainSet>>,
+    bypass: RwLock<Arc<DomainSet>>,
     list_status: RwLock<ListStatuses>,
+    list_errors: RwLock<HashMap<String, String>>,
+
+    update_lock: tokio::sync::Mutex<()>,
+    rebuild_lock: tokio::sync::Mutex<()>,
+
+    #[cfg(test)]
+    rebuilds: RebuildCounts,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ListStatuses {
     pub dns: Vec<ListStatus>,
     pub filters: Vec<ListStatus>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RebuildPlan {
+    domains: bool,
+    filter: bool,
+    bypass: bool,
+}
+
+impl RebuildPlan {
+    fn all() -> Self {
+        Self {
+            domains: true,
+            filter: true,
+            bypass: true,
+        }
+    }
+
+    fn from_diff(previous: &Config, next: &Config) -> Self {
+        Self {
+            domains: previous.dns.blocklists != next.dns.blocklists
+                || previous.dns.blocked_domains != next.dns.blocked_domains
+                || previous.dns.allowed_domains != next.dns.allowed_domains,
+            filter: previous.filtering.enabled != next.filtering.enabled
+                || previous.filtering.lists != next.filtering.lists
+                || previous.filtering.custom_rules != next.filtering.custom_rules,
+            bypass: previous.proxy.mitm_bypass != next.proxy.mitm_bypass,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.domains || self.filter || self.bypass
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct RebuildCounts {
+    domains: std::sync::atomic::AtomicUsize,
+    filter: std::sync::atomic::AtomicUsize,
+    bypass: std::sync::atomic::AtomicUsize,
 }
 
 impl AppState {
@@ -76,6 +127,7 @@ impl AppState {
             clock.clone(),
             &config.limits,
         )?);
+        let bypass = domains::compile_bypass(&config.proxy.mitm_bypass);
 
         Ok(Arc::new(Self {
             list_status: RwLock::new(ListStatuses {
@@ -85,17 +137,23 @@ impl AppState {
             http: lists::client(&config.limits),
             stats: Stats::new(clock.clone(), config.limits.max_events),
             started: clock.now_utc(),
-            config: RwLock::new(config),
+            bypass: RwLock::new(Arc::new(bypass)),
+            config: RwLock::new(Arc::new(config)),
             filter: RwLock::new(Arc::new(FilterEngine::empty())),
             domains: RwLock::new(Arc::new(DomainSet::new())),
+            list_errors: RwLock::new(HashMap::new()),
+            update_lock: tokio::sync::Mutex::new(()),
+            rebuild_lock: tokio::sync::Mutex::new(()),
             store,
             clock,
             ca,
             auth,
+            #[cfg(test)]
+            rebuilds: RebuildCounts::default(),
         }))
     }
 
-    pub fn config(&self) -> Config {
+    pub fn config(&self) -> Arc<Config> {
         self.config.read().clone()
     }
 
@@ -107,77 +165,57 @@ impl AppState {
         self.domains.read().clone()
     }
 
+    pub fn bypass(&self) -> Arc<DomainSet> {
+        self.bypass.read().clone()
+    }
+
     pub fn list_status(&self) -> ListStatuses {
         self.list_status.read().clone()
     }
 
-    /// Replaces the configuration, persists it, and rebuilds the engines.
-    ///
-    /// Listener addresses are not re-bound; changing those needs a restart.
-    pub async fn set_config(&self, config: Config) -> Result<()> {
-        config.validate()?;
-        self.store.save_config(&config)?;
-        let sources = config.list_sources();
-        *self.config.write() = config;
+    /// Applies `change` to a copy of the current config, validates, saves,
+    /// swaps the `Arc`, then rebuilds only what the diff requires.
+    pub async fn update_config(
+        &self,
+        change: impl FnOnce(&mut Config),
+    ) -> Result<Arc<Config>, Error> {
+        let _update = self.update_lock.lock().await;
+        let previous = self.config();
+        let mut next = (*previous).clone();
+        change(&mut next);
+        next.validate()
+            .map_err(|error| Error::invalid_input(error.to_string()))?;
 
-        lists::prune_cache(self.store.as_ref(), &sources);
-        self.reload().await;
-        Ok(())
+        let store = self.store.clone();
+        let to_save = next.clone();
+        tokio::task::spawn_blocking(move || store.save_config(&to_save))
+            .await
+            .map_err(|error| Error::internal(format!("config save task panicked: {error}")))?
+            .map_err(Error::from)?;
+
+        let sources = next.list_sources();
+        let next = Arc::new(next);
+        *self.config.write() = next.clone();
+
+        let store = self.store.clone();
+        let prune_sources = sources.clone();
+        tokio::task::spawn_blocking(move || lists::prune_cache(store.as_ref(), &prune_sources))
+            .await
+            .map_err(|error| Error::internal(format!("cache prune task panicked: {error}")))?;
+
+        self.drop_errors_outside(&sources);
+        let plan = RebuildPlan::from_diff(&previous, &next);
+        if plan.any() {
+            self.rebuild(plan).await;
+        }
+        self.refresh_statuses();
+        Ok(next)
     }
 
-    /// Rebuilds the domain set and filter engine from the on-disk cache.
+    /// Rebuilds the domain set, filter engine and bypass set from the cache.
     pub async fn reload(&self) {
-        let config = self.config();
-        let store = self.store.clone();
-
-        let dns_lists = lists::load_cached(store.as_ref(), &config.dns.blocklists);
-        let filter_lists = lists::load_cached(store.as_ref(), &config.filtering.lists);
-
-        // Parsing full filter lists takes seconds of CPU, so keep it off the
-        // async runtime's worker threads.
-        let built = tokio::task::spawn_blocking(move || {
-            let mut set = DomainSet::new();
-            for (name, text) in &dns_lists {
-                let parsed = domains::parse_domain_list(text);
-                tracing::info!(list = %name, domains = parsed.len(), "loaded DNS blocklist");
-                for domain in parsed {
-                    set.block(&domain);
-                }
-            }
-            for domain in &config.dns.blocked_domains {
-                set.block(domain);
-            }
-            for domain in &config.dns.allowed_domains {
-                set.allow(domain);
-            }
-
-            let filter = if config.filtering.enabled {
-                FilterEngine::build(filter_lists, &config.filtering.custom_rules)
-            } else {
-                FilterEngine::empty()
-            };
-
-            (set, filter)
-        })
-        .await;
-
-        match built {
-            Ok((set, filter)) => {
-                tracing::info!(
-                    blocked_domains = set.blocked_count(),
-                    allowed_domains = set.allowed_count(),
-                    filter_lists = filter.sources.len(),
-                    "engines reloaded"
-                );
-                *self.domains.write() = Arc::new(set);
-                *self.filter.write() = Arc::new(filter);
-            }
-            Err(error) => {
-                tracing::error!(%error, "engine rebuild panicked; keeping previous engines");
-            }
-        }
-
-        self.refresh_statuses(None, None);
+        self.rebuild(RebuildPlan::all()).await;
+        self.refresh_statuses();
     }
 
     /// Downloads every enabled list, then rebuilds.
@@ -185,31 +223,198 @@ impl AppState {
         let config = self.config();
         let dns = lists::refresh(
             &self.http,
-            self.store.as_ref(),
+            self.store.clone(),
             &config.dns.blocklists,
             &config.limits,
         )
         .await;
         let filters = lists::refresh(
             &self.http,
-            self.store.as_ref(),
+            self.store.clone(),
             &config.filtering.lists,
             &config.limits,
         )
         .await;
+        self.remember_refresh_results(&dns);
+        self.remember_refresh_results(&filters);
         self.reload().await;
-        self.refresh_statuses(Some(dns), Some(filters));
     }
 
-    /// Recomputes cache metadata, preserving any errors passed in from a
-    /// refresh that just ran.
-    fn refresh_statuses(&self, dns: Option<Vec<ListStatus>>, filters: Option<Vec<ListStatus>>) {
+    async fn rebuild(&self, plan: RebuildPlan) {
+        if !plan.any() {
+            return;
+        }
+        let _rebuild = self.rebuild_lock.lock().await;
         let config = self.config();
-        let mut status = self.list_status.write();
-        status.dns =
-            dns.unwrap_or_else(|| lists::statuses(self.store.as_ref(), &config.dns.blocklists));
-        status.filters = filters
-            .unwrap_or_else(|| lists::statuses(self.store.as_ref(), &config.filtering.lists));
+
+        if plan.domains {
+            self.rebuild_domains(&config).await;
+        }
+        if plan.filter {
+            self.rebuild_filter(&config).await;
+        }
+        if plan.bypass {
+            let set = domains::compile_bypass(&config.proxy.mitm_bypass);
+            tracing::info!(
+                entries = config.proxy.mitm_bypass.len(),
+                "bypass set rebuilt"
+            );
+            *self.bypass.write() = Arc::new(set);
+            #[cfg(test)]
+            self.rebuilds
+                .bypass
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    async fn rebuild_domains(&self, config: &Config) {
+        let store = self.store.clone();
+        let sources = config.dns.blocklists.clone();
+        let dns_lists =
+            match tokio::task::spawn_blocking(move || lists::load_cached(store.as_ref(), &sources))
+                .await
+            {
+                Ok(lists) => lists,
+                Err(error) => {
+                    tracing::error!(%error, "list read task panicked; keeping previous domain set");
+                    return;
+                }
+            };
+
+        let blocked = config.dns.blocked_domains.clone();
+        let allowed = config.dns.allowed_domains.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            let mut set = DomainSet::new();
+            for (name, text) in &dns_lists {
+                let parsed = domains::parse_domain_list(text);
+                tracing::info!(list = %name, domains = parsed.len(), "loaded DNS blocklist");
+                for domain in parsed {
+                    set.block_normalised(&domain);
+                }
+            }
+            for domain in &blocked {
+                set.block(domain);
+            }
+            for domain in &allowed {
+                set.allow(domain);
+            }
+            set
+        })
+        .await;
+
+        match built {
+            Ok(set) => {
+                tracing::info!(
+                    blocked_domains = set.blocked_count(),
+                    allowed_domains = set.allowed_count(),
+                    "domain set rebuilt"
+                );
+                *self.domains.write() = Arc::new(set);
+                #[cfg(test)]
+                self.rebuilds
+                    .domains
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Err(error) => {
+                tracing::error!(%error, "domain set rebuild panicked; keeping previous set");
+            }
+        }
+    }
+
+    async fn rebuild_filter(&self, config: &Config) {
+        let store = self.store.clone();
+        let sources = config.filtering.lists.clone();
+        let filter_lists = match tokio::task::spawn_blocking(move || {
+            lists::load_cached(store.as_ref(), &sources)
+        })
+        .await
+        {
+            Ok(lists) => lists,
+            Err(error) => {
+                tracing::error!(%error, "list read task panicked; keeping previous filter engine");
+                return;
+            }
+        };
+
+        let enabled = config.filtering.enabled;
+        let custom_rules = config.filtering.custom_rules.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            if enabled {
+                FilterEngine::build(filter_lists, &custom_rules)
+            } else {
+                FilterEngine::empty()
+            }
+        })
+        .await;
+
+        match built {
+            Ok(filter) => {
+                tracing::info!(filter_lists = filter.sources.len(), "filter engine rebuilt");
+                *self.filter.write() = Arc::new(filter);
+                #[cfg(test)]
+                self.rebuilds
+                    .filter
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Err(error) => {
+                tracing::error!(%error, "filter engine rebuild panicked; keeping previous engine");
+            }
+        }
+    }
+
+    fn remember_refresh_results(&self, statuses: &[ListStatus]) {
+        let mut errors = self.list_errors.write();
+        for status in statuses {
+            if let Some(error) = &status.error {
+                errors.insert(status.url.clone(), error.clone());
+            } else if status.enabled {
+                errors.remove(&status.url);
+            }
+        }
+    }
+
+    fn drop_errors_outside(&self, sources: &[crate::config::ListSource]) {
+        let keep: HashSet<&str> = sources.iter().map(|source| source.url.as_str()).collect();
+        self.list_errors
+            .write()
+            .retain(|url, _| keep.contains(url.as_str()));
+    }
+
+    /// Recomputes cache metadata and merges the last refresh error of each URL.
+    fn refresh_statuses(&self) {
+        let config = self.config();
+        let errors = self.list_errors.read().clone();
+        let mut dns = lists::statuses(self.store.as_ref(), &config.dns.blocklists);
+        let mut filters = lists::statuses(self.store.as_ref(), &config.filtering.lists);
+        merge_errors(&mut dns, &errors);
+        merge_errors(&mut filters, &errors);
+        *self.list_status.write() = ListStatuses { dns, filters };
+    }
+
+    #[cfg(test)]
+    pub fn rebuild_counts(&self) -> (usize, usize, usize) {
+        use std::sync::atomic::Ordering::SeqCst;
+        (
+            self.rebuilds.domains.load(SeqCst),
+            self.rebuilds.filter.load(SeqCst),
+            self.rebuilds.bypass.load(SeqCst),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn reset_rebuild_counts(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.rebuilds.domains.store(0, SeqCst);
+        self.rebuilds.filter.store(0, SeqCst);
+        self.rebuilds.bypass.store(0, SeqCst);
+    }
+}
+
+fn merge_errors(statuses: &mut [ListStatus], errors: &HashMap<String, String>) {
+    for status in statuses {
+        if status.error.is_none() {
+            status.error = errors.get(&status.url).cloned();
+        }
     }
 }
 
@@ -223,5 +428,35 @@ mod tests {
         let state = AppState::for_tests().unwrap();
         assert_eq!(state.store.describe(), "memory");
         assert!(state.config().limits.max_events > 0);
+    }
+
+    #[test]
+    fn rebuild_plan_follows_the_table() {
+        let previous = Config::default();
+
+        let mut domains = previous.clone();
+        domains.dns.blocked_domains.push("ads.example".into());
+        let plan = RebuildPlan::from_diff(&previous, &domains);
+        assert!(plan.domains && !plan.filter && !plan.bypass);
+
+        let mut lists = previous.clone();
+        lists.dns.blocklists[0].enabled = false;
+        let plan = RebuildPlan::from_diff(&previous, &lists);
+        assert!(plan.domains && !plan.filter && !plan.bypass);
+
+        let mut filter = previous.clone();
+        filter.filtering.custom_rules.push("||ads.example^".into());
+        let plan = RebuildPlan::from_diff(&previous, &filter);
+        assert!(!plan.domains && plan.filter && !plan.bypass);
+
+        let mut bypass = previous.clone();
+        bypass.proxy.mitm_bypass.push("pinned.test".into());
+        let plan = RebuildPlan::from_diff(&previous, &bypass);
+        assert!(!plan.domains && !plan.filter && plan.bypass);
+
+        let mut auth = previous.clone();
+        auth.admin.auth_required = false;
+        let plan = RebuildPlan::from_diff(&previous, &auth);
+        assert!(!plan.any());
     }
 }

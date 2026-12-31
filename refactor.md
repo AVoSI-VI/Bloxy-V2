@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0, 1 and 4 are done and are recorded in `history/`. The open work is Phase 2 under
-**Phases**. Read **Config updates and engine rebuilds** under **Architecture** before starting
+Phases 0, 1, 2 and 4 are done and are recorded in `history/`. The open work is Phase 3 under
+**Phases**. Read **Password attempts** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -1218,8 +1218,8 @@ images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
 code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate
-suite|cargo test --locked (109 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1 and 4 done|2 (shared state, host matching, stats, lists) not started
+suite|cargo test --locked (120 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2 and 4 done|3 (credentials, lockout, admin listener) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1235,8 +1235,14 @@ Phase 0 splits, no source file is over the 500-line target.
   lowercase. `DomainSet` matches a host and every parent of it, and checks the allowlist at each
   level before the blocklist, so allowing `cdn.example.com` leaves `example.com` blocked.
 - Bypass patterns may be written with a leading dot (`.pinned.test`). Trim it before
-  normalising, or the pattern is rejected. The two bypass tests in `src/proxy/mod.rs` (lines
-  626-640) state the behaviour to keep.
+  normalising, or the pattern is rejected. `domains::normalise_bypass` is that trim.
+  The compiled bypass set is an `Arc<DomainSet>` on `AppState`. The two bypass tests
+  now live in `src/domains.rs` and state the behaviour to keep.
+- Config updates go through `AppState::update_config`. DNS list or domain changes
+  rebuild the domain set; filtering changes rebuild the filter engine; `mitm_bypass`
+  rebuilds the bypass set; anything else rebuilds nothing. `reload` rebuilds all three.
+  The last refresh error of a list URL is kept until that URL succeeds or leaves the
+  config.
 - Inside the proxy a host is stored bare: `::1`, not `[::1]`. Brackets are added only when a
   URL or a `Host` header is built. A `Host` header omits the port when it is the scheme's
   default.
@@ -1568,7 +1574,7 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 1. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 2. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
@@ -1578,9 +1584,10 @@ The hard limit is 1000; a file that reaches it is split to under 500.
 | `src/web/assets/style.css` | 408 |
 | `history/auth-plan.md` | 375 |
 | `src/config/validate.rs` | 372 |
-| `src/web/assets/app.js` | 364 |
+| `src/web/assets/app.js` | 373 |
 | `src/store/fs.rs` | 357 |
-| `src/dns.rs` | 348 |
+| `src/web/tests/config.rs` | 348 |
+| `src/dns.rs` | 338 |
 | `src/web/tests/contract.rs` | 324 |
 | `src/filter.rs` | 302 |
 
@@ -1676,13 +1683,14 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0, 1 and 4 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0, 1, 2 and 4 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
 | --- | --- | --- |
 | 0 | scaffolding, CI gates, contract docs, file splits | `history/phase-00-scaffolding.md` |
 | 1 | clock, config module, Store seam | `history/phase-01-core-seams.md` |
+| 2 | shared state, host matching, stats, lists | `history/phase-02-state-and-lists.md` |
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
@@ -1697,36 +1705,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 2 makes the shared state cheap to read and safe to change, unifies host matching, and
-fixes list handling. It builds on the `Store` and `Config::validate` of Phase 1. The design is
-in **Config updates and engine rebuilds** under **Architecture**. It touches `src/state.rs`
-and call sites in the DNS, proxy and web modules.
-
-### Phase 2: shared state, host matching, stats, and lists `[ ]`
-
-Files: changed `src/state.rs`, `src/domains.rs`, `src/stats.rs`, `src/lists.rs`, `src/dns.rs`,
-`src/proxy/connect.rs`, `src/proxy/forward.rs`, `src/proxy/target.rs`, `src/web/api.rs`,
-`src/web/guard.rs`, `src/web/auth_api.rs`, `src/main.rs`, `src/web/assets/panels.js`,
-`src/web/tests/`, `docs/api.md`, `docs/deploy.md`; new `src/web/tests/config.rs`.
-
-Reuse: `domains::normalise`, `DomainSet` and `suffixes` (for the bypass list and for
-`edit_domain`); `AppState::set_config` becomes `update_config`; `lists::refresh` keeps its
-shape with `buffered` in place of `buffer_unordered`; the two bypass tests move to the new
-matcher unchanged. No new dependency or route.
-
-1. `[ ]` `B1`: `AppState` holds `RwLock<Arc<Config>>` and `config()` returns the `Arc`. Update every caller; none may clone the `Config` on a request path.
-2. `[ ]` `P2`, `P11`: `AppState::update_config` as designed, with the rebuild table; `put_config` and `edit_domain` call it; rebuilds are serialised by their own mutex; `reload` still rebuilds everything.
-3. `[ ]` `D3`: `edit_domain` uses `domains::normalise` and answers `400` for a host it rejects. `proxy.mitm_bypass` is compiled into an `Arc<DomainSet>` on `AppState` (leading dot trimmed first) and `host_matches_any` is deleted.
-4. `[ ]` `B5` (domain part): `normalise` returns `Cow<str>` and borrows when the input is already normal; `parse_domain_list` output goes into the set through an insert that does not normalise again.
-5. `[ ]` `B2` (stats part): `Stats::record_allowed(source)` and `Stats::record_blocked(source, ip, target, reason)`; callers stop building strings for allowed requests. The event JSON is unchanged.
-6. `[ ]` `S10`, `B6`: `fetch_one` reads the body with `Response::chunk()` and stops with an error once `limits.list_max_bytes` is passed; list reads for a rebuild, list writes and config saves go through the store inside `spawn_blocking`.
-7. `[ ]` `P2` (lists): `refresh` keeps order with `buffered`, so the URL map goes; the last refresh error of each URL is kept on `AppState` until that URL refreshes successfully or leaves the config, and `statuses` merges it in. In `panels.js`, a list row finds its config entry by URL at click time, through one `listSources(section)` helper (`D6`).
-8. `[ ]` Tests: 50 concurrent `POST /api/domains` adds all survive; a rebuild-plan test per row of the table, using the test-only rebuild counter (toggling `auth_required` rebuilds nothing); an invalid domain is `400` and not saved; a duplicate list URL is `400`; a refresh error is still reported after a later config save; a list body over the cap fails without being buffered whole (local test server, small cap); router tests for `GET` and `PUT /api/config`, `/api/reload`, `/api/events`.
-9. `[ ]` Documentation: `docs/api.md` (the new `400` cases), `docs/deploy.md`; update **Implementation notes** here if the rebuild table changed.
-10. `[ ]` Check by hand: with the default lists loaded, add a blocked domain in the interface and confirm the log shows a domain-set rebuild only and the save returns in well under a second; untick "Require a password" and confirm no rebuild is logged; `dig` a name under the new domain and get `0.0.0.0`; add the same list URL twice and see the error message.
-11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-02-state-and-lists.md` and add one row to the table under **Phases**.
-12. `[ ]` Commit: `state: shared config, serialised updates, partial rebuilds, one host matcher`.
 
 Phase 3 fixes credential handling and hardens the admin listener. It builds on the store
 revision and clock of Phase 1. The design is in **Password attempts** under **Architecture**

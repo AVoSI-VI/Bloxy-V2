@@ -23,7 +23,8 @@ use tower::ServiceExt;
 use crate::state::AppState;
 
 pub async fn run(state: Arc<AppState>, app: Router) -> Result<()> {
-    let admin = state.config().admin;
+    let config = state.config();
+    let admin = config.admin.clone();
     let listen = admin.listen;
     let listener = TcpListener::bind(listen)
         .await

@@ -3,6 +3,9 @@
 //! Lists are cached on disk so a restart (or an offline start) does not need
 //! the network. A failed refresh never discards a good cached copy.
 
+use std::sync::Arc;
+
+use anyhow::Context;
 use futures::stream::{self, StreamExt};
 use serde::Serialize;
 
@@ -33,10 +36,10 @@ pub fn client(limits: &LimitsConfig) -> reqwest::Client {
 }
 
 /// Downloads every enabled source into the cache. Disabled sources are left
-/// alone but still reported.
+/// alone but still reported. Results stay in configuration order.
 pub async fn refresh(
     http: &reqwest::Client,
-    store: &dyn Store,
+    store: Arc<dyn Store>,
     sources: &[ListSource],
     limits: &LimitsConfig,
 ) -> Vec<ListStatus> {
@@ -44,52 +47,41 @@ pub async fn refresh(
     // borrowing future cannot be inferred as higher-ranked here.
     let mut pending = Vec::with_capacity(sources.len());
     for source in sources {
-        pending.push(refresh_one(http, store, source, limits));
+        pending.push(refresh_one(http, store.clone(), source, limits));
     }
 
-    let results = stream::iter(pending)
-        .buffer_unordered(limits.list_fetch_concurrency)
+    stream::iter(pending)
+        .buffered(limits.list_fetch_concurrency)
         .collect::<Vec<_>>()
-        .await;
-
-    // `buffer_unordered` yields out of order; restore the configured order so
-    // the UI is stable.
-    let mut by_url: std::collections::HashMap<&str, ListStatus> = results
-        .iter()
-        .map(|entry| (entry.url.as_str(), entry.clone()))
-        .collect();
-    sources
-        .iter()
-        .filter_map(|source| by_url.remove(source.url.as_str()))
-        .collect()
+        .await
 }
 
 async fn refresh_one(
     http: &reqwest::Client,
-    store: &dyn Store,
+    store: Arc<dyn Store>,
     source: &ListSource,
     limits: &LimitsConfig,
 ) -> ListStatus {
     if !source.enabled {
-        return status(store, source, None);
+        return status(store.as_ref(), source, None);
     }
 
-    match fetch_one(http, store, source, limits).await {
-        Ok(()) => status(store, source, None),
+    match fetch_one(http, store.clone(), source, limits).await {
+        Ok(()) => status(store.as_ref(), source, None),
         Err(error) => {
             tracing::warn!(url = %source.url, %error, "list refresh failed");
-            status(store, source, Some(error.to_string()))
+            status(store.as_ref(), source, Some(error.to_string()))
         }
     }
 }
 
 async fn fetch_one(
     http: &reqwest::Client,
-    store: &dyn Store,
+    store: Arc<dyn Store>,
     source: &ListSource,
     limits: &LimitsConfig,
 ) -> anyhow::Result<()> {
-    let response = http.get(&source.url).send().await?.error_for_status()?;
+    let mut response = http.get(&source.url).send().await?.error_for_status()?;
 
     if let Some(length) = response.content_length() {
         anyhow::ensure!(
@@ -99,16 +91,26 @@ async fn fetch_one(
         );
     }
 
-    let body = response.text().await?;
-    anyhow::ensure!(
-        body.len() as u64 <= limits.list_max_bytes,
-        "list is over the {} byte limit",
-        limits.list_max_bytes
-    );
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let next = body.len() as u64 + chunk.len() as u64;
+        anyhow::ensure!(
+            next <= limits.list_max_bytes,
+            "list is over the {} byte limit",
+            limits.list_max_bytes
+        );
+        body.extend_from_slice(&chunk);
+    }
 
-    store.write_list(&source.url, body.as_bytes())?;
+    let text = String::from_utf8(body).context("list is not UTF-8")?;
+    let url = source.url.clone();
+    let name = source.name.clone();
+    let bytes = text.len();
+    tokio::task::spawn_blocking(move || store.write_list(&url, text.as_bytes()))
+        .await
+        .context("list write task panicked")??;
 
-    tracing::info!(name = %source.name, bytes = body.len(), "list updated");
+    tracing::info!(name = %name, bytes, "list updated");
     Ok(())
 }
 

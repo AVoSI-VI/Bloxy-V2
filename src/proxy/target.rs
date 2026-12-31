@@ -85,13 +85,6 @@ pub(super) fn websocket_url(target: &Target) -> String {
     }
 }
 
-pub(super) fn host_matches_any(host: &str, patterns: &[String]) -> bool {
-    patterns.iter().any(|pattern| {
-        let pattern = pattern.trim().trim_start_matches('.').to_ascii_lowercase();
-        !pattern.is_empty() && (host == pattern || host.ends_with(&format!(".{pattern}")))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,22 +103,6 @@ mod tests {
             build_url(true, "example.com", 8443, "/"),
             "https://example.com:8443/"
         );
-    }
-
-    #[test]
-    fn bypass_patterns_cover_subdomains_only() {
-        let patterns = vec!["example.com".to_string(), ".pinned.test".to_string()];
-        assert!(host_matches_any("example.com", &patterns));
-        assert!(host_matches_any("api.example.com", &patterns));
-        assert!(host_matches_any("pinned.test", &patterns));
-        assert!(!host_matches_any("notexample.com", &patterns));
-        assert!(!host_matches_any("example.com.evil.test", &patterns));
-    }
-
-    #[test]
-    fn empty_bypass_patterns_match_nothing() {
-        assert!(!host_matches_any("example.com", &[String::new()]));
-        assert!(!host_matches_any("example.com", &[]));
     }
 
     #[test]

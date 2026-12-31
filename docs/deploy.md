@@ -35,7 +35,7 @@ binary rejects that key, so a downgrade needs the `limits` object removed.
 | `dns.block_response` | `null-address` | `nx-domain`, `null-address`, or `refused` |
 | `dns.block_ttl` | `60` | TTL on blackhole answers |
 | `dns.blocklists` | StevenBlack unified hosts | `{name, url, enabled}`; URL must be http or https |
-| `dns.blocked_domains` | `[]` | each name also blocks subdomains |
+| `dns.blocked_domains` | `[]` | each name also blocks subdomains; saving only this list rebuilds the domain set |
 | `dns.allowed_domains` | `[]` | overrides blocklists and blocked domains |
 | `filtering.enabled` | `true` | |
 | `filtering.cosmetic_filtering` | `true` | inject hiding CSS into HTML |
@@ -48,6 +48,9 @@ binary rejects that key, so a downgrade needs the `limits` object removed.
 
 Startup refuses a config that fails validation, except invalid domain and
 bypass entries, which are logged and ignored. The API rejects those entries.
+A save that changes only blocked or allowed domains rebuilds the domain set
+and leaves the filter engine alone. Changing `admin.auth_required` rebuilds
+nothing.
 
 ## Limits
 
@@ -58,7 +61,7 @@ untouched. Missing keys keep the defaults.
 | --- | --- | --- | --- |
 | `limits.list_fetch_concurrency` | `6` | 1–32 | parallel list downloads |
 | `limits.list_fetch_timeout_secs` | `60` | 1–600 | whole-download timeout |
-| `limits.list_max_bytes` | `67108864` | 1024–536870912 | largest list, after decompression |
+| `limits.list_max_bytes` | `67108864` | 1024–536870912 | largest list, counted while the decompressed body is read |
 | `limits.max_events` | `2000` | 1–100000 | event log length |
 | `limits.session_idle_secs` | `86400` | 60–2592000 | session expiry |
 | `limits.max_sessions` | `64` | 1–1024 | session count |

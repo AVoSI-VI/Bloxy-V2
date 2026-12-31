@@ -35,7 +35,7 @@ routes and codes; those are listed at the end.
 | `GET /api/v1/config` | session or token | | `200 Config` | yes |
 | `PUT /api/v1/config` | session or token | `Config` that passes `Config::validate` | `200 {ok, restart_required}` | yes |
 | `POST /api/v1/reload` | session or token | | `200 {ok}` | yes |
-| `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}` | yes |
+| `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}`; a failed URL keeps its `error` until that URL refreshes or leaves the config | yes |
 | `GET /api/v1/events` | session or token | query `limit`, default 200, capped at `limits.max_events` | `200 [Event]` | yes |
 | `DELETE /api/v1/events` | session or token | | `200 {ok}` | yes |
 | `POST /api/v1/domains` | session or token | `{list, action, domain}`; `domain` must pass host normalisation | `200 {ok, domain}` | yes |
@@ -47,7 +47,7 @@ method answers `405 route.method_not_allowed`. Unknown non-API paths stay `404`.
 
 | status | code | when | test |
 | --- | --- | --- | --- |
-| 400 | `input.invalid` | malformed JSON, wrong content type, unknown key, failed `Config::validate`, invalid domain, short password | yes |
+| 400 | `input.invalid` | malformed JSON, wrong content type, unknown key, failed `Config::validate` (including a duplicate list URL), invalid domain, short password | yes |
 | 401 | `auth.required` | no usable session or token | yes |
 | 401 | `auth.invalid` | wrong password or token | yes |
 | 403 | `auth.session_required` | token or open access on a session-only route | yes |

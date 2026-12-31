@@ -1,5 +1,6 @@
 //! Domain blocklist matching, shared by the DNS blackhole and the proxy.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 /// A set of domains where membership also covers every subdomain, plus an
@@ -17,14 +18,19 @@ impl DomainSet {
 
     pub fn block(&mut self, domain: &str) {
         if let Some(normalised) = normalise(domain) {
-            self.blocked.insert(normalised);
+            self.blocked.insert(normalised.into_owned());
         }
     }
 
     pub fn allow(&mut self, domain: &str) {
         if let Some(normalised) = normalise(domain) {
-            self.allowed.insert(normalised);
+            self.allowed.insert(normalised.into_owned());
         }
+    }
+
+    /// Inserts a name that `parse_domain_list` has already normalised.
+    pub fn block_normalised(&mut self, domain: &str) {
+        self.blocked.insert(domain.to_string());
     }
 
     pub fn blocked_count(&self) -> usize {
@@ -54,6 +60,19 @@ impl DomainSet {
     }
 }
 
+/// Compiles `proxy.mitm_bypass` into a set. A leading dot is trimmed first so
+/// `.pinned.test` matches the same hosts as `pinned.test`. Invalid entries are
+/// dropped, which is what startup does after logging them.
+pub fn compile_bypass(entries: &[String]) -> DomainSet {
+    let mut set = DomainSet::new();
+    for entry in entries {
+        if let Some(normalised) = normalise_bypass(entry) {
+            set.blocked.insert(normalised.into_owned());
+        }
+    }
+    set
+}
+
 /// Yields `a.b.c`, `b.c`, `c` in that order.
 fn suffixes(host: &str) -> impl Iterator<Item = &str> {
     std::iter::once(host).chain(
@@ -63,22 +82,33 @@ fn suffixes(host: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Lowercases, strips a trailing root dot, and rejects anything that is not a
-/// plausible hostname (blocklists are full of junk lines).
-pub(crate) fn normalise(domain: &str) -> Option<String> {
-    let domain = domain.trim().trim_end_matches('.');
-    if domain.is_empty() || domain.len() > 253 {
+/// plausible hostname (blocklists are full of junk lines). Borrows when the
+/// input is already in that form.
+pub(crate) fn normalise(domain: &str) -> Option<Cow<'_, str>> {
+    let trimmed = domain.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > 253 {
         return None;
     }
-    if !domain
+    if !trimmed
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
     {
         return None;
     }
-    if domain.starts_with('.') || domain.contains("..") {
+    if trimmed.starts_with('.') || trimmed.contains("..") {
         return None;
     }
-    Some(domain.to_ascii_lowercase())
+    if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+        Some(Cow::Owned(trimmed.to_ascii_lowercase()))
+    } else {
+        Some(Cow::Borrowed(trimmed))
+    }
+}
+
+/// Bypass patterns may be written with a leading dot. Trim it before
+/// [`normalise`], or the pattern is rejected.
+pub(crate) fn normalise_bypass(entry: &str) -> Option<Cow<'_, str>> {
+    normalise(entry.trim().trim_start_matches('.'))
 }
 
 /// Parses a hosts file, an `AdGuard`-style domain list, or a plain list of
@@ -101,7 +131,7 @@ pub fn parse_domain_list(text: &str) -> Vec<String> {
             let rest = rest.trim_end_matches('^');
             if !rest.contains(['/', '$', '*', '^']) {
                 if let Some(domain) = normalise(rest) {
-                    out.push(domain);
+                    out.push(domain.into_owned());
                 }
             }
             continue;
@@ -121,7 +151,7 @@ pub fn parse_domain_list(text: &str) -> Vec<String> {
                         continue;
                     }
                     if let Some(domain) = normalise(host) {
-                        out.push(domain);
+                        out.push(domain.into_owned());
                     }
                 }
             }
@@ -130,7 +160,7 @@ pub fn parse_domain_list(text: &str) -> Vec<String> {
             // A bare domain per line.
             None => {
                 if let Some(domain) = normalise(first) {
-                    out.push(domain);
+                    out.push(domain.into_owned());
                 }
             }
         }
@@ -172,6 +202,34 @@ mod tests {
         let mut set = DomainSet::new();
         set.block("Example.COM.");
         assert!(set.is_blocked("ADS.example.com."));
+    }
+
+    #[test]
+    fn normalise_borrows_an_already_normal_host() {
+        match normalise("ads.example.com") {
+            Some(Cow::Borrowed(host)) => assert_eq!(host, "ads.example.com"),
+            other => panic!("expected a borrow, got {other:?}"),
+        }
+        match normalise("Ads.Example.COM.") {
+            Some(Cow::Owned(host)) => assert_eq!(host, "ads.example.com"),
+            other => panic!("expected an owned lowercase copy, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bypass_patterns_cover_subdomains_only() {
+        let set = compile_bypass(&["example.com".into(), ".pinned.test".into()]);
+        assert!(set.is_blocked("example.com"));
+        assert!(set.is_blocked("api.example.com"));
+        assert!(set.is_blocked("pinned.test"));
+        assert!(!set.is_blocked("notexample.com"));
+        assert!(!set.is_blocked("example.com.evil.test"));
+    }
+
+    #[test]
+    fn empty_bypass_patterns_match_nothing() {
+        assert!(!compile_bypass(&[String::new()]).is_blocked("example.com"));
+        assert!(!compile_bypass(&[]).is_blocked("example.com"));
     }
 
     #[test]

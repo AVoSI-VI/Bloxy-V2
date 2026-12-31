@@ -28,7 +28,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 use crate::state::AppState;
-use crate::stats::{Action, Source};
+use crate::stats::Source;
 
 pub(super) use body::{full_body, ProxyBody};
 use target::Origin;
@@ -112,13 +112,11 @@ async fn handle(req: Request<Incoming>, session: Arc<Session>) -> Response<Proxy
 }
 
 fn blocked_by_domain(session: &Session, client_ip: &str, target: &str) -> Response<ProxyBody> {
-    session.proxy.state.stats.record(
-        Source::Proxy,
-        Action::Blocked,
-        client_ip,
-        target,
-        "domain blocklist",
-    );
+    session
+        .proxy
+        .state
+        .stats
+        .record_blocked(Source::Proxy, client_ip, target, "domain blocklist");
     body::simple(
         hyper::StatusCode::FORBIDDEN,
         "blocked by bloxy (domain blocklist)",

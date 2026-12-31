@@ -195,12 +195,12 @@ fn log_bad_domains(key: &str, entries: &[String], bypass: bool) {
 }
 
 fn normalise_entry(entry: &str, bypass: bool) -> Option<String> {
-    let entry = if bypass {
-        entry.trim().trim_start_matches('.')
+    let normalised = if bypass {
+        domains::normalise_bypass(entry)
     } else {
-        entry
+        domains::normalise(entry)
     };
-    domains::normalise(entry)
+    normalised.map(|value| value.into_owned())
 }
 
 fn bound_usize(key: &str, value: usize, min: usize, max: usize) -> Result<()> {

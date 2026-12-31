@@ -28,7 +28,7 @@ pub(super) async fn auth_state(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Json<AuthStateResponse> {
-    let admin = state.config().admin;
+    let admin = state.config().admin.clone();
     let credentials = state.auth.credentials();
     Json(AuthStateResponse {
         auth_required: admin.auth_required,

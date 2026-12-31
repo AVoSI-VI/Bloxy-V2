@@ -14,11 +14,18 @@ use crate::store::{MemStore, Store};
 pub const PASSWORD: &str = "long-enough";
 
 pub fn router_with(setup: impl FnOnce(&MemStore)) -> (Arc<MemStore>, axum::Router) {
+    let (store, _, app) = router_with_state(setup);
+    (store, app)
+}
+
+pub fn router_with_state(
+    setup: impl FnOnce(&MemStore),
+) -> (Arc<MemStore>, Arc<AppState>, axum::Router) {
     crate::testkit::install_crypto();
     let store = Arc::new(MemStore::new());
     setup(&store);
     let state = AppState::create_for_tests(store.clone()).unwrap();
-    (store, super::router(state))
+    (store, state.clone(), super::router(state))
 }
 
 pub fn with_peer(request: Request<Body>) -> Request<Body> {

@@ -29,7 +29,7 @@ pub(super) struct Status {
     filter_lists: Vec<ListStatus>,
     ca_fingerprint: String,
     ca_cached_hosts: u64,
-    config: Config,
+    config: Arc<Config>,
 }
 
 pub(super) async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
@@ -52,7 +52,7 @@ pub(super) async fn status(State(state): State<Arc<AppState>>) -> Json<Status> {
     })
 }
 
-pub(super) async fn get_config(State(state): State<Arc<AppState>>) -> Json<Config> {
+pub(super) async fn get_config(State(state): State<Arc<AppState>>) -> Json<Arc<Config>> {
     Json(state.config())
 }
 
@@ -72,17 +72,17 @@ pub(super) async fn put_config(
     State(state): State<Arc<AppState>>,
     JsonBody(config): JsonBody<Config>,
 ) -> Result<Json<ConfigSaved>, Error> {
-    config
-        .validate()
-        .map_err(|error| Error::invalid_input(error.to_string()))?;
-    let previous = state.config();
-    let restart_required = restart_required(&previous, &config);
-
-    state.set_config(config).await?;
+    let mut needs_restart = false;
+    state
+        .update_config(|current| {
+            needs_restart = restart_required(current, &config);
+            *current = config;
+        })
+        .await?;
 
     Ok(Json(ConfigSaved {
         ok: true,
-        restart_required,
+        restart_required: needs_restart,
     }))
 }
 
@@ -169,24 +169,29 @@ pub(super) async fn edit_domain(
     let Some(domain) = crate::domains::normalise(&edit.domain) else {
         return Err(Error::invalid_input("domain is not a valid host name"));
     };
+    let domain = domain.into_owned();
+    let list = edit.list;
+    let action = edit.action;
+    let saved = domain.clone();
 
-    let mut config = state.config();
-    let target = match edit.list {
-        DomainList::Blocked => &mut config.dns.blocked_domains,
-        DomainList::Allowed => &mut config.dns.allowed_domains,
-    };
+    state
+        .update_config(|config| {
+            let target = match list {
+                DomainList::Blocked => &mut config.dns.blocked_domains,
+                DomainList::Allowed => &mut config.dns.allowed_domains,
+            };
 
-    match edit.action {
-        DomainAction::Add => {
-            if !target.contains(&domain) {
-                target.push(domain.clone());
-                target.sort();
+            match action {
+                DomainAction::Add => {
+                    if !target.contains(&saved) {
+                        target.push(saved.clone());
+                        target.sort();
+                    }
+                }
+                DomainAction::Remove => target.retain(|existing| existing != &saved),
             }
-        }
-        DomainAction::Remove => target.retain(|existing| existing != &domain),
-    }
-
-    state.set_config(config).await?;
+        })
+        .await?;
     Ok(Json(json!({ "ok": true, "domain": domain })))
 }
 

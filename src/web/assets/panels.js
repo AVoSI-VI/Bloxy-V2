@@ -74,13 +74,15 @@ function wireDomainForms() {
 // -------------------------------------------------------------------- lists
 
 /** `section` is the config key holding the list array: "dns" or "filtering". */
+function listSources(section) {
+  return section === "dns" ? config.dns.blocklists : config.filtering.lists;
+}
+
 function renderLists(elementId, statuses, section) {
   const body = $(elementId);
   body.textContent = "";
 
-  const sources = section === "dns" ? config.dns.blocklists : config.filtering.lists;
-
-  statuses.forEach((status, index) => {
+  statuses.forEach((status) => {
     const row = document.createElement("tr");
 
     const toggleCell = document.createElement("td");
@@ -89,7 +91,9 @@ function renderLists(elementId, statuses, section) {
     toggle.checked = status.enabled;
     toggle.title = status.enabled ? "Disable this list" : "Enable this list";
     toggle.addEventListener("change", () => {
-      sources[index].enabled = toggle.checked;
+      const source = listSources(section).find((entry) => entry.url === status.url);
+      if (!source) return;
+      source.enabled = toggle.checked;
       saveConfig({ immediate: true });
     });
     toggleCell.append(toggle);
@@ -122,6 +126,9 @@ function renderLists(elementId, statuses, section) {
     remove.textContent = "\u00d7";
     remove.title = `Remove ${status.name}`;
     remove.addEventListener("click", () => {
+      const sources = listSources(section);
+      const index = sources.findIndex((entry) => entry.url === status.url);
+      if (index === -1) return;
       sources.splice(index, 1);
       saveConfig({ immediate: true });
     });
@@ -139,13 +146,16 @@ function wireAddList(formId, nameId, urlId, section) {
     const url = $(urlId).value.trim();
     if (!url) return;
 
-    const sources = section === "dns" ? config.dns.blocklists : config.filtering.lists;
+    const sources = listSources(section);
     sources.push({ name: name || url, url, enabled: true });
     $(nameId).value = "";
     $(urlId).value = "";
 
     // The list is empty until it has been downloaded at least once.
-    saveConfig({ immediate: true }).then(() => refreshLists());
+    saveConfig({ immediate: true }).then((saved) => {
+      if (saved) refreshLists();
+      else refreshStatus();
+    });
   });
 }
 
