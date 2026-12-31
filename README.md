@@ -7,8 +7,9 @@ A filtering proxy in Rust. It does four things:
   be matched against filter rules.
 - **Blackholes domains over DNS** with its own DNS server, fed by downloaded
   blocklists and by individually blocked domains.
-- **Filters web traffic with uBlock Origin filter lists**, including both
-  network rules and cosmetic (element-hiding) rules.
+- **Filters web traffic with uBlock Origin filter lists**, including
+  network rules and cosmetic (element-hiding) rules. Generic class and id
+  rules apply to names present in the served HTML.
 - **Ships a small web interface** — for administering all of the above.
 
 ## Building and running
@@ -174,11 +175,13 @@ Blocked requests get a `403`. The admin interface records what was blocked and
 which rule did it.
 
 **Cosmetic filters.** With interception on, HTML `GET` responses with status
-`200` are buffered, decompressed, and have a `<style>` block of element-hiding
-selectors plus any scriptlets spliced in right after `<head>`. gzip, deflate,
-brotli, and zstd are all understood. Requests that will be rewritten advertise
-exactly that set, so an origin cannot pick a coding that would push the page
-through unfiltered; other requests are untouched and stream straight through.
+`200` are buffered and decompressed. Class and id names in that HTML are
+matched against generic hiding rules, and a `<style>` block of the matching
+selectors is spliced in right after `<head>`. gzip, deflate, brotli, and zstd
+are all understood. Document requests advertise exactly that set, so an origin
+cannot pick a coding that would push the page through unfiltered. A rewritten
+page is compressed again with Brotli or gzip when the browser accepts it. If
+nothing needs hiding, the original bytes and headers are sent.
 
 Pages above 16 MB on the wire, or whose decoded body exceeds that cap, are
 served as they arrived rather than rewritten, which caps what a compression
@@ -216,7 +219,11 @@ the interface says so when you save.
   no longer possible.
 - Responses using a content coding other than gzip, deflate, brotli, or zstd —
   or stacking several of them — pass through without cosmetic filtering.
+- Generic cosmetic rules apply only to class and id names present in the
+  HTML bloxy served. Names that appear after the page loads are not hidden
+  yet.
 - Procedural cosmetic filters (`:has-text()` and friends) are not applied.
+- Scriptlets are not injected yet.
 - Clients that pin certificates will fail while intercepted. Add them to the
   bypass list.
 
@@ -233,7 +240,7 @@ src/
   dns/          DNS listeners, blackhole responses, upstream forwarding
   net_guard.rs  outbound destination policy
   domains.rs    domain matching and hosts-file parsing
-  filter.rs     uBlock Origin filter matching
+  filter/       uBlock Origin filter matching
   lists.rs      list downloads and caching
   auth/
     mod.rs      credentials file, password and token hashing, AuthState

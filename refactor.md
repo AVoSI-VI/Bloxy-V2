@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0 to 6 are done and are recorded in `history/`. The open work is Phase 7 under
-**Phases**. Read **Cosmetic filtering** under **Architecture** before starting
+Phases 0 to 7 are done and are recorded in `history/`. The open work is Phase 8 under
+**Phases**. Read **Resource library** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -160,7 +160,7 @@ implementing agent may not.
 | in-page runtime | `src/proxy/assets/runtime.js`, written for this project, is injected inline into rewritten pages. It runs procedural rules and reports new class and id names to `/.well-known/bloxy/`, a path the proxy answers itself on every host and never forwards. It runs in the page's own JavaScript world. | default |
 | automatic updates | Lists refresh on their own when they are older than their `! Expires:` value, five days when they give none; the resource library refreshes daily. `updates.enabled`, default `true`, turns this off. | default |
 | coverage report | Each filter engine build is followed by a report of what was loaded but cannot work: rejected rules, scriptlets the library lacks, procedural operators the runtime lacks, directives it did not understand. It is shown in the interface, served at `GET /api/v1/coverage`, printed by `--coverage-report`, and checked weekly in CI against a stored baseline. | default |
-| adblock version | Phase 7 begins by moving the adblock crate to its newest release (0.14.0 on 2026-12-30; `Cargo.lock` has 0.13.3). Dependabot keeps it and the other dependencies current from Phase 12. | default |
+| adblock version | Phase 7 moved the adblock crate to 0.14.0. Dependabot keeps it and the other dependencies current from Phase 12. | default |
 | injected blocks and page policy | When a rewritten page's `Content-Security-Policy` would block an injected block, the SHA-256 hash of that exact block is added to the directive that governs it. From Phase 11 the runtime's reporting path is added to the directive that governs `fetch`. Nothing else in the policy changes, and `Content-Security-Policy-Report-Only` is left alone. | default |
 | dependencies | Added to the binary, each in the phase named: `base64`, direct (7; already in `Cargo.lock`); adblock's `css-validation` feature, which brings `cssparser` and `selectors` (7); `scraper`, which brings `html5ever`, for HTML filters (14); `encoding_rs`, direct (14; already in `Cargo.lock` through reqwest); `fancy-regex` (14); an XPath 1.0 crate, `sxd-xpath` with `sxd-document` unless step 1 of Phase 14 finds a better one (14); the `http2` feature of hyper and the `http2`, `server-auto` and `server-graceful` features of hyper-util (18, 21; `h2` is already in `Cargo.lock` through reqwest). Node 22 or newer is needed in CI and by a developer who builds the library or runs the runtime tests; its packages, under `tools/`, are `jsdom` (test only, 11) and `@adguard/scriptlets` (library build, 16). | default |
 | tunables | Operational limits become fields of a `limits` section in `config.json` with serde defaults equal to today's constants, bounded by `Config::validate`, read at startup. Values that are part of a contract (minimum password length, cookie name, certificate lifetimes) are named constants in `src/config/limits.rs`. Both kinds have a row in `docs/deploy.md`. | request, default |
@@ -175,6 +175,9 @@ implementing agent may not.
 | upstream connection reuse | Each client session keeps its one origin connection as today. A connection that is still usable when the session switches origin or ends goes to a bounded shared idle pool. Phase 6 measured 4 origin accepts without the pool and 2 with it, so the pool was built. | request, default |
 | continuous integration | A new workflow runs the line check, `rustfmt`, `clippy` with warnings as errors, and the tests on every push and pull request. `release.yml` keeps publishing from `main`. | default |
 | repository | Work happens on branch `refactor`. `refactor.md` and `EXTMPLT.md` are committed. `AUTH.md` is moved unchanged to `history/auth-plan.md` and its `.gitignore` line is removed. | default |
+| adblock 0.14 Referer | A non-empty `Referer` that `Request::new` cannot parse is retried with an empty source, matching 0.13: the request is still filtered and judged third-party. | asked 2026-12-30 |
+| Phase 7 rewrite compatibility | Buffering only when a site payload already exists, sending rewritten pages uncompressed, and `cosmetic_payload(url)` without page names are dropped. | asked 2026-12-30 |
+| Phase 7 widening | Proxy tests, the README layout, and decoding a pinned pass-through body the client did not accept are in scope. | asked 2026-12-30 |
 | deployment | Unchanged: one binary, a data directory, loopback listen addresses by default. No container image. | default |
 
 Out of scope, each by Josh's decision: more than one admin user, roles, external sign-in, and
@@ -207,7 +210,7 @@ Repository layout at the end of Phase 21. Paths marked new do not exist yet.
 | `src/store/` | `Store` trait, `FsStore`, `MemStore`, contract suite (new) | `mod.rs` |
 | `src/auth/` | credentials, sessions, lockout, password attempts | `mod.rs` |
 | `src/dns/` | DNS listeners (UDP, TCP, TLS, HTTPS), message policy, DNS rules, answer rewriting, upstreams (new; today `src/dns.rs`) | `mod.rs` |
-| `src/filter/` | filter engines per browser profile, list preprocessing and AdGuard translation, rules bloxy matches itself, resource library, cosmetic payload, coverage report (new; today `src/filter.rs`) | `mod.rs` |
+| `src/filter/` | filter engines, cosmetic payload, request types; later list preprocessing, resources, coverage | `mod.rs` |
 | `src/proxy/` | HTTP/1.1 and HTTP/2 proxy, CONNECT, WebSocket bridging, origin connections, response rewriter, the reserved in-page path | `mod.rs` |
 | `src/proxy/assets/` | `runtime.js`, `procedural.js`: the code bloxy injects into pages (new) | `runtime.js` |
 | `tools/` | `resources/build.mjs` (library builder), `runtime-tests/` (Node tests for the injected code), `coverage-baseline.json` (new) | `resources/build.mjs` |
@@ -587,7 +590,8 @@ loopback. Without it every proxy integration test is refused by the policy.
 | wire body exceeds `limits.max_buffered_body_bytes` while buffering | buffered chunks, then the rest of the stream, original headers |
 | decoded body exceeds the cap, or decoding fails | the original bytes and headers |
 | origin fails while the body is being read | `502` |
-| otherwise | decoded, spliced, sent without `Content-Encoding`, with a new `Content-Length`, a weak `ETag`, and no `Accept-Ranges` |
+| otherwise, and the decoded page has something to inject | decoded, spliced, policy hashes added, recompressed when the client accepts Brotli or gzip, with a new `Content-Length`, a weak `ETag`, `Vary: Accept-Encoding`, and no `Accept-Ranges` |
+| otherwise, and nothing to inject | the original bytes and headers |
 
 #### Cosmetic filtering (Phase 7)
 
@@ -1219,11 +1223,11 @@ date|2026-12-30
 repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (read from .git/config; visibility not checked)
 toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc 1.98.1, cargo 1.98.1
 images|none
-deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
-lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
-suite|cargo test --locked (185 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3, 4, 5 and 6 done|7 (generic cosmetic rules, page policy, and compression) not started
+deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.14 (features embedded-domain-resolver, full-regex-handling, css-validation), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4, base64 0.22, serde rc; thiserror 2 in use; url 2 in use
+lock|some pins read in Cargo.lock: adblock 0.14.0, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (215 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4, 5, 6 and 7 done|8 (resource library and scriptlets) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1321,8 +1325,8 @@ Seen in this repository's code and comments, not re-tested on 2026-12-30:
   whole process. Tests must install it too (`testkit::install_crypto`).
 - `hyper-util` needs its `server` and `service` features for `TowerToHyperService`.
 
-Confirmed on 2026-12-30 against the adblock 0.13.3 documentation on docs.rs (0.13.3 is the
-version in `Cargo.lock`); not yet exercised by a test, which Phase 7 step 1 adds:
+Confirmed on 2026-12-30 against adblock 0.14.0 (the version in `Cargo.lock` after Phase 7)
+and exercised by tests in that phase:
 
 - `Engine::url_cosmetic_resources` returns `UrlSpecificResources { hide_selectors,
   procedural_actions, exceptions, injected_script, generichide }`. Its documentation says the
@@ -1335,6 +1339,13 @@ version in `Cargo.lock`); not yet exercised by a test, which Phase 7 step 1 adds
   `Deserialize`.
 - `Engine::get_csp_directives(&request)` returns the policy text for `$csp` rules, joined by
   commas when several rules match. Bloxy does not call it today.
+- `Request::new` still exists. A non-empty source URL that cannot be parsed now returns
+  `SourceHostnameParseError`; 0.13 treated that as an empty source. Bloxy retries with an
+  empty source.
+- `css-validation` is on. Procedural selectors leave `hide_selectors` and arrive in
+  `procedural_actions`. Six rules of the five default lists were rejected as invalid CSS.
+- EasyList contains `@@://192.168.$generichide` and similar local-network exceptions, so
+  generic rules do not apply on those addresses.
 
 Confirmed on 2026-12-30 by reading sources on GitHub and crates.io; nothing was run:
 
@@ -1580,14 +1591,14 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 6. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 7. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
 | `src/state.rs` | 492 |
-| `src/web/assets/index.html` | 455 |
+| `src/web/assets/index.html` | 457 |
 | `src/net_guard.rs` | 433 |
 | `src/web/assets/style.css` | 408 |
 | `src/proxy/tests_hardening.rs` | 381 |
@@ -1597,9 +1608,7 @@ The hard limit is 1000; a file that reaches it is split to under 500.
 | `src/store/fs.rs` | 357 |
 | `src/web/tests/config.rs` | 354 |
 | `src/web/tests/contract.rs` | 324 |
-| `src/filter.rs` | 322 |
 | `src/config/validate.rs` | 321 |
-| `src/proxy/rewrite/splice.rs` | 303 |
 | `src/auth/lockout.rs` | 303 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
@@ -1667,7 +1676,7 @@ Not decisions. Each is a limit of standing between the browser and the network.
 
 | area | what to know |
 | --- | --- |
-| filtering until the phases land | Generic cosmetic rules, scriptlets, list directives, trusted scriptlets, `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 7 to 16, and the README overstates what filtering does until then. |
+| filtering until the phases land | Scriptlets, list directives, trusted scriptlets, `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 8 to 16. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. |
 | open mode | With `auth_required` off, session-only routes answer `403`, so the password and token are managed with the command-line flags. |
 | re-serialised pages | A page an HTML filter applies to is parsed and written out again, as uBlock Origin does. Markup a browser would repair is repaired by bloxy first. |
 | memory | Each browser profile in use has its own engines, built in debug mode so a blocked event can name its rule. `limits.max_profiles` bounds how many exist. |
@@ -1698,7 +1707,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0 to 6 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0 to 7 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1710,6 +1719,7 @@ section as it was worked and its progress log.
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 | 5 | destination policy and DNS | `history/phase-05-net-guard-dns.md` |
 | 6 | proxy hardening, rewriter, and connection reuse | `history/phase-06-proxy-hardening.md` |
+| 7 | generic cosmetic rules, page policy, and compression | `history/phase-07-generic-cosmetic.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1727,45 +1737,6 @@ before Phase 1; that is a change to this plan and goes through him.
 Phases 7 to 17 make filtering keep pace with current lists. Read the design sections from
 **Cosmetic filtering** to **Browser profiles and the page of a request** under
 **Architecture** before starting any of them; each phase names the one it implements.
-
-Phase 7 makes the cosmetic rules that need no resource library work: generic rules are applied
-to the names found in the served HTML, every selector gets its own CSS rule, procedural rules
-stop being mistaken for CSS, the injected style block survives a strict page policy, and a
-rewritten page is compressed again. It begins by moving adblock to its newest release and
-switching on its `css-validation` feature, because Phases 7 to 17 all stand on that crate's
-API. It builds on the rewriter as Phase 6 leaves it (eligibility table, tag scanner, blocking
-section, semaphore). The design is in **Cosmetic filtering** under **Architecture**. It
-touches `src/filter.rs`, `src/proxy/rewrite/` and `src/proxy/forward.rs`.
-
-### Phase 7: generic cosmetic rules, page policy, and compression `[ ]`
-
-Files: new `src/filter/mod.rs`, `src/filter/cosmetic.rs`, `src/filter/request_type.rs`,
-`src/proxy/rewrite/names.rs`, `src/proxy/rewrite/csp.rs`, `src/proxy/rewrite/encode.rs`,
-`docs/filtering.md`; changed `src/proxy/rewrite/mod.rs`, `src/proxy/rewrite/splice.rs`,
-`src/proxy/forward.rs`, `src/config/limits.rs`, `src/web/assets/index.html`, `docs/proxy.md`,
-`docs/deploy.md`, `README.md`, `Cargo.toml`, `Cargo.lock`; removed `src/filter.rs`.
-
-Reuse: the tag scanner in `src/proxy/rewrite/splice.rs` (Phase 6) for class and id names;
-`ca::sha256` for the policy hashes; the rewriter's `spawn_blocking` section and semaphore;
-`build_snippet`; the encoders of `flate2` and `brotli`, which are already dependencies for
-decoding. Dependency changes: adblock moves to its newest release and gains `css-validation`;
-`base64` becomes direct. No new config key, `Store` method or route.
-
-1. `[ ]` adblock upgrade: set the crate to its newest release in `Cargo.toml`, keeping `default-features = false` and the two features already listed, add `css-validation`, and commit `Cargo.lock`. Read its release notes from 0.13.3 onward and run the existing tests. Check every item about adblock under "Confirmed on 2026-12-30" in **Third-party behaviour** against the new version and correct that section. If a call this plan names is gone or means something else, stop and tell Josh before going on. Record how many rules of the five default lists the engine now rejects as invalid CSS, and how long the engine build takes before and after.
-2. `[ ]` Tests first, stating today's behaviour so that they fail on the commit before this phase: an engine built from `##.ad-banner` and a page containing `class="ad-banner"` yields that selector (`P12`); an engine built from `example.com##div:has-text(Ad)` and `example.com##.banner` gives a stylesheet for `https://example.com/` in which `.banner` is a rule of its own and `:has-text` does not appear (`P21`). Record in **Progress log** that both fail before the work.
-3. `[ ]` Split `src/filter.rs` by moving code: `mod.rs` keeps `FilterEngine`, `build`, `empty`, `check`, `Decision`; `cosmetic.rs` gets `CosmeticPayload` and `cosmetic_payload`; `request_type.rs` gets `request_type_for`. Tests move with their functions.
-4. `[ ]` `src/proxy/rewrite/names.rs` (`P12`): collect class and id names from decoded HTML with the Phase 6 scanner, within `MAX_PAGE_NAMES` and `MAX_NAME_BYTES`, skipping values that are not UTF-8.
-5. `[ ]` `cosmetic_payload(url, names)` (`P12`): steps 1 to 3 of **Cosmetic filtering**: site rules plus matching generic rules unless `generichide`, exceptions passed through, sorted, one CSS rule per selector.
-6. `[ ]` Rewriter order: `forward` no longer asks for the payload before buffering; an eligible page is buffered and decoded, the payload is built from the decoded body, and a page with nothing to inject is sent with its original bytes and headers. Add that row to the **HTML rewriter** table.
-7. `[ ]` `src/proxy/rewrite/csp.rs` (`P14`): step 6 of the design for the style block, for every policy in every `Content-Security-Policy` header of a rewritten response, written so that Phases 8 and 11 can pass it more blocks. Add `base64` to `Cargo.toml` at the version already in `Cargo.lock` and record it in **Status**.
-8. `[ ]` `src/proxy/rewrite/encode.rs` (`B8`): step 8 of the design. `forward` keeps the client's `Accept-Encoding` before it replaces the header on the outbound request.
-9. `[ ]` `B5`: with the default lists loaded, time the whole cosmetic step (engine lookup, name collection, generic lookup, stylesheet build, compression) over 200 saved pages of mixed size and record the median and the worst case. If the median without compression is over 5 ms, cache the sorted generic result per engine keyed by the set of names; otherwise change nothing and record the numbers.
-10. `[ ]` Interface: correct the hint under "Apply cosmetic filters" to say what is applied after this phase.
-11. `[ ]` Tests: the two from step 2 now pass; a rewritten page is sent with `br` to a client that accepts it, with `gzip` to one that accepts only that, and plain to one that accepts neither, each time with a matching `Content-Length` and `Vary`; a page without the class gets no generic rule; `example.com#@#.ad-banner` removes it for that site only; `@@||example.com^$generichide` removes every generic rule there while site rules remain; a selector containing `<` is left out and the others stay; the stylesheet has one rule per selector; more than `MAX_PAGE_NAMES` names does not fail; a table of policies for `csp.rs` (no policy; `style-src 'self'`; only `default-src 'self'`; `'unsafe-inline'` alone left untouched; `'unsafe-inline'` with a nonce gets the hash; `'none'` replaced; two policies in one header; two headers; `Report-Only` untouched).
-12. `[ ]` Documentation: create `docs/filtering.md` as the contract for what filtering supports, with one row per kind of rule and the phase from which it works; `README.md` (the feature list, "How filtering works", "Limitations": generic rules apply to names present in the served HTML; scriptlets and procedural rules are not applied yet); `docs/proxy.md` (what is injected and how policies are amended); `docs/deploy.md` (the new constants); update **Gaps** and **Configuration** here.
-13. `[ ]` Check by hand, in a browser that trusts the CA and uses the proxy: add the custom rule `##.bloxy-test-ad`, serve a page containing `<div class="bloxy-test-ad">` from another port on this machine's LAN address, load it through the proxy, and see the element hidden and one `<style id="bloxy-cosmetic">` in the page source. Load a news site with the default lists and compare the number of visible ad placeholders with the commit before this phase. Load a site that sends a strict `Content-Security-Policy` and confirm the browser console shows no violation for the injected style and that the page's own scripts and styles still work. On a site that a default list has a `:has-text` rule for, confirm that its other hidden elements are hidden now and were not on the commit before. In the network panel, confirm a rewritten page arrives with `content-encoding: br`. Record the sites used and what was seen.
-14. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-07-generic-cosmetic.md` and add one row to the table under **Phases**.
-15. `[ ]` Commit: `filter: apply generic cosmetic rules, validate selectors, and compress rewritten pages`.
 
 Phase 8 gives the engine a resource library built from uBlock Origin's current code, so that
 `+js(...)` rules inject scriptlets. It builds on the list downloader (Phases 2 and 5), the

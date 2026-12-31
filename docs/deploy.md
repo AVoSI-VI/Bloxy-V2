@@ -112,3 +112,8 @@ These are compile-time constants, not `config.json` keys.
 | auth body limit | `16 KiB` | `src/config/limits.rs` |
 | password permit wait | `250` ms | `src/config/limits.rs` |
 | rewrite blocking threshold | `64 KiB` | `src/config/limits.rs` |
+| `MAX_PAGE_NAMES` | `20000` | `src/config/limits.rs` |
+| `MAX_NAME_BYTES` | `256` | `src/config/limits.rs` |
+| `RECOMPRESS_MIN_BYTES` | `1024` | `src/config/limits.rs` |
+| `BROTLI_QUALITY` | `4` | `src/config/limits.rs` |
+| `GZIP_LEVEL` | `6` | `src/config/limits.rs` |

@@ -39,6 +39,16 @@ pub const DNS_UDP_QUERY_BUFFER: usize = 4096;
 pub const BROTLI_BUFFER: usize = 32 * 1024;
 /// Decode and splice leave the async worker above this many bytes.
 pub const REWRITE_BLOCKING_THRESHOLD: usize = 64 * 1024;
+/// Class and id names collected from one page.
+pub const MAX_PAGE_NAMES: usize = 20_000;
+/// Longest class or id name kept from a page, in bytes.
+pub const MAX_NAME_BYTES: usize = 256;
+/// Smallest rewritten body that is compressed again.
+pub const RECOMPRESS_MIN_BYTES: usize = 1024;
+/// Brotli quality used when recompressing a rewritten page.
+pub const BROTLI_QUALITY: u32 = 4;
+/// Gzip level used when recompressing a rewritten page.
+pub const GZIP_LEVEL: u32 = 6;
 
 pub const DEFAULT_LIST_FETCH_CONCURRENCY: usize = 6;
 pub const DEFAULT_LIST_FETCH_TIMEOUT_SECS: u64 = 60;

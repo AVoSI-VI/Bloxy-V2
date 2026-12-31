@@ -94,12 +94,8 @@ pub(super) async fn forward(
     };
 
     let method = req.method().clone();
-    let payload = if wants_cosmetics {
-        state.filter().cosmetic_payload(&url)
-    } else {
-        None
-    };
-    let pin_encodings = payload.is_some();
+    let client_encoding = header_str(&req, ACCEPT_ENCODING.as_str());
+    let pin_encodings = wants_cosmetics;
     let (outbound, bodiless) = match build_outbound(
         req,
         &url,
@@ -157,27 +153,48 @@ pub(super) async fn forward(
     }
 
     let max_buffered = config.limits.max_buffered_body_bytes;
-    if let Some(payload) = payload {
-        if super::rewrite::may_rewrite(&method, &response, max_buffered) {
-            let permit = session
-                .proxy
-                .rewrites
-                .clone()
-                .acquire_owned()
-                .await
-                .expect("rewrite semaphore closed");
-            match super::rewrite::inject(response, &payload, max_buffered).await {
-                Ok(rewritten) => {
-                    drop(permit);
-                    return sanitise_response(rewritten);
-                }
-                Err(error) => {
-                    tracing::debug!(%error, "cosmetic injection failed");
-                    return simple(
-                        StatusCode::BAD_GATEWAY,
-                        "bloxy could not filter the response",
-                    );
-                }
+    if wants_cosmetics && super::rewrite::may_rewrite(&method, &response, max_buffered) {
+        let permit = session
+            .proxy
+            .rewrites
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("rewrite semaphore closed");
+        match super::rewrite::inject(
+            response,
+            state.filter(),
+            url.clone(),
+            client_encoding.clone(),
+            max_buffered,
+        )
+        .await
+        {
+            Ok(rewritten) => {
+                drop(permit);
+                return sanitise_response(rewritten);
+            }
+            Err(error) => {
+                tracing::debug!(%error, "cosmetic injection failed");
+                return simple(
+                    StatusCode::BAD_GATEWAY,
+                    "bloxy could not filter the response",
+                );
+            }
+        }
+    }
+
+    if pin_encodings {
+        match super::rewrite::decode_passthrough(response, client_encoding.as_deref(), max_buffered)
+            .await
+        {
+            Ok(decoded) => return sanitise_response(decoded),
+            Err(error) => {
+                tracing::debug!(%error, "could not decode a pinned response");
+                return simple(
+                    StatusCode::BAD_GATEWAY,
+                    "bloxy could not filter the response",
+                );
             }
         }
     }

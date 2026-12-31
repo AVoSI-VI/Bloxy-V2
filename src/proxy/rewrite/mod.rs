@@ -5,7 +5,12 @@
 //! into any ASCII-compatible encoding without needing to decode the page.
 
 mod coding;
+mod csp;
+mod encode;
+mod names;
 mod splice;
+
+use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use futures::StreamExt;
@@ -18,10 +23,13 @@ use hyper::header::{
 use hyper::{Method, Response, StatusCode};
 
 use crate::config::REWRITE_BLOCKING_THRESHOLD;
-use crate::filter::CosmeticPayload;
+use crate::filter::FilterEngine;
 
 use super::body::ProxyBody;
 use coding::{decode, Coding};
+use csp::{amend_headers, BlockKind, InjectedBlock};
+use encode::{add_accept_encoding_vary, apply_coding, client_accepts, recompress};
+use names::collect;
 use splice::{build_snippet, splice};
 
 /// Read buffer for the brotli decoder.
@@ -70,10 +78,13 @@ enum Buffered {
     Overflow { prefix: Bytes, rest: Incoming },
 }
 
-/// Buffers an HTML response, injects `payload`, and returns it decompressed.
+/// Buffers an HTML response, builds the cosmetic payload from the decoded
+/// body, and injects it when there is something to hide.
 pub async fn inject(
     response: Response<Incoming>,
-    payload: &CosmeticPayload,
+    engine: Arc<FilterEngine>,
+    url: String,
+    client_encoding: Option<String>,
     max_buffered: usize,
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     let (mut parts, body) = response.into_parts();
@@ -86,46 +97,148 @@ pub async fn inject(
     };
 
     let headers = parts.headers.clone();
-    let payload = payload.clone();
     let for_rewrite = collected.clone();
+    let client = client_encoding.clone();
     let rewritten = if collected.len() > REWRITE_BLOCKING_THRESHOLD {
         tokio::task::spawn_blocking(move || {
-            rewrite_bytes(&for_rewrite, &headers, &payload, max_buffered)
+            rewrite_bytes(
+                &for_rewrite,
+                &headers,
+                &engine,
+                &url,
+                client.as_deref(),
+                max_buffered,
+            )
         })
         .await
         .unwrap_or(None)
     } else {
-        rewrite_bytes(&collected, &parts.headers, &payload, max_buffered)
+        rewrite_bytes(
+            &collected,
+            &parts.headers,
+            &engine,
+            &url,
+            client_encoding.as_deref(),
+            max_buffered,
+        )
     };
 
-    let Some(injected) = rewritten else {
-        return Ok(Response::from_parts(parts, super::full_body(collected)));
+    let Some(rewritten) = rewritten else {
+        return restore_or_decode(parts, collected, client_encoding.as_deref(), max_buffered);
     };
 
-    parts.headers.remove(CONTENT_ENCODING);
     parts.headers.remove(TRANSFER_ENCODING);
     parts.headers.remove(ACCEPT_RANGES);
     weaken_etag(&mut parts.headers);
-    parts.headers.insert(
-        CONTENT_LENGTH,
-        HeaderValue::from_str(&injected.len().to_string())
-            .expect("a decimal length is a valid header value"),
-    );
+    apply_coding(&mut parts.headers, rewritten.coding, rewritten.body.len());
+    if !rewritten.css.is_empty() {
+        amend_headers(
+            &mut parts.headers,
+            &[InjectedBlock {
+                kind: BlockKind::Style,
+                contents: rewritten.css.as_bytes(),
+            }],
+        );
+    }
 
     Ok(Response::from_parts(
         parts,
-        super::full_body(Bytes::from(injected)),
+        super::full_body(Bytes::from(rewritten.body)),
     ))
+}
+
+/// When encodings were pinned and the page was not rewritten, decode a body
+/// the client did not ask for so a client without Accept-Encoding still sees
+/// identity bytes.
+pub async fn decode_passthrough(
+    response: Response<Incoming>,
+    client_encoding: Option<&str>,
+    max_buffered: usize,
+) -> Result<Response<ProxyBody>, hyper::Error> {
+    let coding = Coding::of(response.headers()).unwrap_or(Coding::Identity);
+    if coding == Coding::Identity || client_accepts(client_encoding, coding) {
+        return Ok(response.map(|body| body.boxed()));
+    }
+
+    let (mut parts, body) = response.into_parts();
+    let collected = match buffer_body(body, max_buffered).await? {
+        Buffered::Complete(bytes) => bytes,
+        Buffered::Overflow { prefix, rest } => {
+            return Ok(Response::from_parts(parts, prefixed_body(prefix, rest)));
+        }
+    };
+    let Some(decoded) = decode(&collected, coding, max_buffered) else {
+        return Ok(Response::from_parts(parts, super::full_body(collected)));
+    };
+    parts.headers.remove(CONTENT_ENCODING);
+    parts.headers.remove(TRANSFER_ENCODING);
+    parts.headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&decoded.len().to_string())
+            .expect("a decimal length is a valid header value"),
+    );
+    add_accept_encoding_vary(&mut parts.headers);
+    Ok(Response::from_parts(
+        parts,
+        super::full_body(Bytes::from(decoded)),
+    ))
+}
+
+fn restore_or_decode(
+    mut parts: hyper::http::response::Parts,
+    collected: Bytes,
+    client_encoding: Option<&str>,
+    max_buffered: usize,
+) -> Result<Response<ProxyBody>, hyper::Error> {
+    let coding = Coding::of(&parts.headers).unwrap_or(Coding::Identity);
+    if coding == Coding::Identity || client_accepts(client_encoding, coding) {
+        return Ok(Response::from_parts(parts, super::full_body(collected)));
+    }
+    let Some(decoded) = decode(&collected, coding, max_buffered) else {
+        return Ok(Response::from_parts(parts, super::full_body(collected)));
+    };
+    parts.headers.remove(CONTENT_ENCODING);
+    parts.headers.remove(TRANSFER_ENCODING);
+    parts.headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&decoded.len().to_string())
+            .expect("a decimal length is a valid header value"),
+    );
+    add_accept_encoding_vary(&mut parts.headers);
+    Ok(Response::from_parts(
+        parts,
+        super::full_body(Bytes::from(decoded)),
+    ))
+}
+
+struct Rewritten {
+    body: Vec<u8>,
+    css: String,
+    coding: Coding,
 }
 
 fn rewrite_bytes(
     collected: &Bytes,
     headers: &hyper::HeaderMap,
-    payload: &CosmeticPayload,
+    engine: &FilterEngine,
+    url: &str,
+    client_encoding: Option<&str>,
     max_buffered: usize,
-) -> Option<Vec<u8>> {
+) -> Option<Rewritten> {
     let decoded = Coding::of(headers).and_then(|coding| decode(collected, coding, max_buffered))?;
-    Some(splice(&decoded, &build_snippet(payload)))
+    let names = collect(&decoded);
+    let payload = engine.cosmetic_payload(url, &names)?;
+    let snippet = build_snippet(&payload);
+    if snippet.is_empty() {
+        return None;
+    }
+    let spliced = splice(&decoded, &snippet);
+    let (body, coding) = recompress(spliced, client_encoding);
+    Some(Rewritten {
+        body,
+        css: payload.css,
+        coding,
+    })
 }
 
 async fn buffer_body(mut body: Incoming, max_buffered: usize) -> Result<Buffered, hyper::Error> {

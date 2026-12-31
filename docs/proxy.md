@@ -38,7 +38,16 @@ bracketed again in URLs and `Host` headers.
 
 Origin responses have hop-by-hop headers and `Alt-Svc` removed. Only a
 `200` to a `GET` with no `Content-Range` is rewritten. `HEAD`, `304` and
-`206` pass through. A rewritten HTML response loses `Content-Encoding` and
-`Transfer-Encoding`, gains a new `Content-Length`, gets a weak `ETag`, and
-drops `Accept-Ranges`. A chunked HTML body over the buffer cap is sent as
-it arrived.
+`206` pass through. Every eligible HTML document is buffered while cosmetic
+filtering is on, because generic rules depend on names in the body. A
+`<style id="bloxy-cosmetic">` block is spliced in after `<head>` when there
+is at least one selector to hide. If a `Content-Security-Policy` would block
+that inline style, the SHA-256 hash of the style contents is added to the
+governing directive. A rewritten HTML response loses `Transfer-Encoding`,
+gains a new `Content-Length`, gets a weak `ETag`, drops `Accept-Ranges`,
+and is compressed again with Brotli or gzip when the client accepts that
+coding. `Accept-Encoding` is added to `Vary`. If nothing needs injecting,
+the original bytes and headers are sent. A chunked HTML body over the
+buffer cap is sent as it arrived. When bloxy asked the origin for encodings
+the client did not accept and then did not rewrite the page, the body is
+decoded before it is sent.

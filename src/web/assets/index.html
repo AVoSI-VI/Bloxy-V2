@@ -180,8 +180,10 @@
             Apply cosmetic filters (element hiding)
           </label>
           <p class="hint">
-            Requires interception. HTML pages are buffered and rewritten, and
-            their requests ask for gzip, deflate, brotli and zstd.
+            Requires interception. HTML pages are buffered so generic hiding
+            rules can match class and id names in the served markup. Procedural
+            rules and scriptlets are not applied yet. Rewritten pages are
+            compressed again with Brotli or gzip when the browser accepts them.
           </p>
         </div>
 

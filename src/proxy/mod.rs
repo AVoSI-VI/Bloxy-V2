@@ -19,6 +19,8 @@ pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cosmetic;
+#[cfg(test)]
 mod tests_hardening;
 mod upstream;
 

@@ -55,16 +55,12 @@ fn insertion_point(html: &[u8]) -> usize {
 /// One start tag and the byte range it occupies, including the closing `>`.
 pub(super) struct Tag<'a> {
     pub name: &'a [u8],
-    // Phase 7 reads class and id from these attributes.
-    #[allow(dead_code)]
     pub attrs: Vec<Attr<'a>>,
     pub end: usize,
 }
 
 pub(super) struct Attr<'a> {
-    #[allow(dead_code)]
     pub name: &'a [u8],
-    #[allow(dead_code)]
     pub value: &'a [u8],
 }
 
