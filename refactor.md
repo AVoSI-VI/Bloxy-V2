@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0 to 8 are done and are recorded in `history/`. The open work is Phase 9 under
-**Phases**. Read **List directives and trust** under **Architecture** before starting
+Phases 0 to 9 are done and are recorded in `history/`. The open work is Phase 10 under
+**Phases**. Read **Redirects and policy rules** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -729,20 +729,24 @@ Added on 2026-12-30. Directives are handled in two places, because one needs the
 the other depends on a table that may change without a download.
 
 At download, in `lists::fetch_one`: each `!#include <path>` line is resolved against the
-list's URL. It is followed only if the result has the list's scheme and host and lies in or
-below the list's directory. The included text is fetched with the same cap and destination
-policy and spliced in where the line stood. Includes inside included text are not followed.
-At most `MAX_INCLUDES` per list, and the spliced list as a whole stays within
-`limits.list_max_bytes`. An include that fails is skipped, the rest of the list is kept, and
-the failure is reported in the list's status and in the coverage report. The cache holds the
-spliced text.
+parent list's URL. It is followed only if the result has the root list's scheme and host and
+lies in or below the root list's directory. Absolute URLs and paths containing `..` are left
+as comments. Nested includes are followed. The included text is fetched with the same cap and
+destination policy and spliced in where the line stood. At most `MAX_INCLUDES` per root list,
+and the spliced list as a whole stays within `limits.list_max_bytes`. A failed include fails
+the whole refresh and keeps the previous cache, matching uBlock Origin. Includes are fetched
+even when they sit in a currently false `!#if` branch, so a later token-table change does not
+need a new download. The cache holds the spliced text. DNS blocklists and the resource
+library are not expanded.
 
 At engine build, in `src/filter/preprocess.rs`: `!#if <expression>`, `!#else` and `!#endif`
 are evaluated with a stack, and lines in a false branch are removed before the text goes to
-`FilterSet::add_filter_list`. An expression is made of tokens, `!`, `&&`, `||` and
-parentheses. The table is the one in **Decisions**; a token that is not in it is false and is
-counted. An `!#endif` with nothing open is ignored, and a block still open at the end of the
-file is closed there. Custom rules go through the same code. DNS blocklists do not.
+`FilterSet::add_filter_list`. An expression is made of tokens, `!`, `&&`, `||` and one
+wrapping pair of parentheses. Known tokens use the table in **Decisions**. An unknown token
+that does not start with `cap_` makes the expression unknown and both branches are kept; an
+unknown `cap_*` token is false. An `!#endif` with nothing open is ignored, and a block still
+open at the end of the file is closed there. Custom rules go through the same code. DNS
+blocklists do not.
 
 In this phase the table says what bloxy is, not what the client is. `env_chromium` is true
 because most clients are Chromium-based and one engine serves them all; Phase 17 replaces that
@@ -1241,9 +1245,9 @@ toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.14 (features embedded-domain-resolver, full-regex-handling, css-validation), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4, base64 0.22, serde rc; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.14.0, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules and scriptlets from a resource library, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
-suite|cargo test --locked (225 passed on 2026-12-31); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3, 4, 5, 6, 7 and 8 done|9 (list directives and trust) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules, scriptlets from a resource library, list directives, includes and trusted lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (241 passed on 2026-12-31); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4, 5, 6, 7, 8 and 9 done|10 (redirects and policy rules) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1445,14 +1449,14 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-31 after Phase 8. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-31 after Phase 9. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/web/assets/index.html` | 475 |
-| `src/state.rs` | 467 |
+| `src/state.rs` | 485 |
+| `src/web/assets/index.html` | 480 |
 | `src/net_guard.rs` | 433 |
 | `src/web/assets/style.css` | 408 |
 | `src/web/assets/app.js` | 383 |
@@ -1461,11 +1465,12 @@ The hard limit is 1000; a file that reaches it is split to under 500.
 | `src/auth/mod.rs` | 368 |
 | `src/store/fs.rs` | 363 |
 | `src/web/tests/config.rs` | 355 |
-| `src/web/tests/contract.rs` | 342 |
+| `src/web/tests/contract.rs` | 345 |
 | `src/proxy/rewrite/splice.rs` | 338 |
+| `src/config/mod.rs` | 334 |
 | `src/config/validate.rs` | 333 |
-| `src/config/mod.rs` | 329 |
 | `src/auth/lockout.rs` | 303 |
+| `src/filter/mod.rs` | 303 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
 
@@ -1532,7 +1537,7 @@ Not decisions. Each is a limit of standing between the browser and the network.
 
 | area | what to know |
 | --- | --- |
-| filtering until the phases land | List directives, trusted scriptlets, `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 9 to 16. Scriptlets work from Phase 8 when a library is cached. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. |
+| filtering until the phases land | `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 10 to 16. List directives, includes and trusted scriptlets work from Phase 9. Scriptlets work from Phase 8 when a library is cached. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. An unspliced cache from before Phase 9 needs one refresh before includes apply. |
 | open mode | With `auth_required` off, session-only routes answer `403`, so the password and token are managed with the command-line flags. |
 | re-serialised pages | A page an HTML filter applies to is parsed and written out again, as uBlock Origin does. Markup a browser would repair is repaired by bloxy first. |
 | memory | Each browser profile in use has its own engines, built in debug mode so a blocked event can name its rule. `limits.max_profiles` bounds how many exist. |
@@ -1564,7 +1569,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0 to 8 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0 to 9 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1578,6 +1583,7 @@ section as it was worked and its progress log.
 | 6 | proxy hardening, rewriter, and connection reuse | `history/phase-06-proxy-hardening.md` |
 | 7 | generic cosmetic rules, page policy, and compression | `history/phase-07-generic-cosmetic.md` |
 | 8 | resource library and scriptlets | `history/phase-08-resource-library.md` |
+| 9 | list directives and trust | `history/phase-09-list-directives.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1595,37 +1601,6 @@ before Phase 1; that is a change to this plan and goes through him.
 Phases 7 to 17 make filtering keep pace with current lists. Read the design sections from
 **Cosmetic filtering** to **Browser profiles and the page of a request** under
 **Architecture** before starting any of them; each phase names the one it implements.
-
-Phase 9 makes bloxy read lists the way uBlock Origin does: it evaluates `!#if` blocks, follows
-`!#include`, and lets the admin mark lists as trusted. It builds on the downloader (Phases 2
-and 5) and on the library's permission marks (Phase 8). The design is in **List directives and
-trust** under **Architecture**. It touches `src/lists.rs`, `src/filter/`, the config and the
-web interface.
-
-### Phase 9: list directives and trust `[ ]`
-
-Files: new `src/filter/preprocess.rs`; changed `src/filter/mod.rs`, `src/lists.rs`,
-`src/state.rs`, `src/config/mod.rs`, `src/config/limits.rs`, `src/web/api.rs`,
-`src/web/assets/panels.js`, `src/web/assets/index.html`, `src/web/tests/contract.rs`,
-`docs/filtering.md`, `docs/deploy.md`, `docs/api.md`, `README.md`.
-
-Reuse: `lists::fetch_one` for included files, with the same cap and destination policy; the
-`url` crate for resolving an include against the list's URL; `ListStatus.error` for a failed
-include; the rebuild table (a changed `trusted` flag rebuilds the filter engine); the list
-rows that `renderLists` already draws, for the checkbox. No new dependency, `Store` method or
-route.
-
-1. `[ ]` Confirm first, and write what was found into **Third-party behaviour** in `knowledge.md`: read uBlock Origin's preprocessor for what it does with an unknown token, with an `!#include` inside an included file, and which operators an `!#if` expression may hold; download the five default filter lists and record which tokens and how many `!#include` lines each has; find how adblock builds a permission mask for `ParseOptions`. Where uBlock Origin behaves differently from **List directives and trust**, follow uBlock Origin and correct that section.
-2. `[ ]` `src/filter/preprocess.rs` (`P15`): the evaluator as designed, a pure function from list text to kept text plus the tokens it did not know.
-3. `[ ]` Engine build (`P15`): every filter list and the custom rules pass through it before `add_filter_list`; unknown tokens are kept with the build result for Phase 13 and logged once per list.
-4. `[ ]` Includes (`P15`) in `lists::fetch_one`, with the rules and limits of the design; the cache holds the spliced text.
-5. `[ ]` Trust (`P16`): `trusted` on `ListSource` as an optional key; when absent it is true for the three uBlock Origin list URLs of the defaults and false otherwise, so an existing configuration gets the same trust as a new one; mapped to `ParseOptions.permissions`; the custom rules are always trusted; `ListStatus.trusted`.
-6. `[ ]` Interface: a "Trusted" checkbox on each filter list row, not on DNS blocklists, with a hint saying what a trusted list may do.
-7. `[ ]` Tests: a table of directive cases (plain, negated, `&&`, `||`, parentheses, `!#else`, nested blocks, an unknown token, an `!#endif` with nothing open, a block left open); a list with `!#if env_firefox` A `!#else` B `!#endif` loads B only; includes: same directory accepted, another host refused, a parent directory refused, a nested include not followed, a failed include keeps the list and is reported, the count cap; a restricted scriptlet yields a script from a trusted list and from the custom rules and none from an untrusted list; a config entry without `trusted` is trusted when its URL is one of the three uBlock Origin lists and not otherwise; an explicit `false` on such a list is kept.
-8. `[ ]` Documentation: `docs/filtering.md` (the token table, the include rule, trust); `docs/deploy.md`; `docs/api.md` (`ListStatus.trusted`); `README.md` (an upgrade note saying that the uBlock Origin lists are trusted and how to change that); update **Gaps** and **Configuration** here.
-9. `[ ]` Check by hand: refresh the default lists and read in the log how many lines directives removed from each; put a custom rule between `!#if false` and `!#endif` and confirm it is not applied; on a site whose uBlock Origin rules use a `trusted-` scriptlet, confirm the scriptlet is in the page when the list is ticked as trusted and absent when it is not. Record the site and what was seen.
-10. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-09-list-directives.md` and add one row to the table under **Phases**.
-11. `[ ]` Commit: `filter: evaluate list directives, follow includes, and mark trusted lists`.
 
 Phase 10 makes the proxy act on two more results the engine already computes: replacements
 for `$redirect` rules and policies from `$csp` rules. It builds on the library (Phase 8) and

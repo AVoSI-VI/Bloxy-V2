@@ -206,6 +206,12 @@ Operational limits live under `limits` and take effect after a restart. Bloxy
 refuses to start if `config.json` fails validation, or if only one of the two
 CA files is present.
 
+On upgrade from a build before list trust existed, a filter list with no
+`trusted` key is trusted when its URL is one of the three default uBlock Origin
+lists and untrusted otherwise. Set `"trusted": false` on such a list to keep
+restricted scriptlets off. Refresh lists once so `!#include` files are spliced
+into the cache.
+
 Most changes apply immediately: adding a domain, editing rules, or toggling a
 list rebuilds the engines in the background while requests keep being served.
 Changing a listen address, or enabling a service that was off, needs a restart —
@@ -237,7 +243,11 @@ the interface says so when you save.
 - Scriptlets need a cached resource library. The default download URL works
   only after the `resources` release is published. A generic `##+js(...)`
   rule is rejected by adblock; a scriptlet rule needs a host.
-- Trusted scriptlets stay off until a list can be marked trusted.
+- Restricted `trusted-` scriptlets run only for a trusted list or the custom
+  rules. The three default uBlock Origin lists are trusted; uncheck Trusted on
+  a list to turn those scriptlets off for it.
+- An existing cache from before Phase 9 does not yet contain spliced
+  `!#include` files. Refresh the lists once after upgrading.
 - Clients that pin certificates will fail while intercepted. Add them to the
   bypass list.
 
@@ -254,8 +264,8 @@ src/
   dns/          DNS listeners, blackhole responses, upstream forwarding
   net_guard.rs  outbound destination policy
   domains.rs    domain matching and hosts-file parsing
-  filter/       uBlock Origin filter matching
-  lists.rs      list downloads and caching
+  filter/       uBlock Origin filter matching and !#if preprocessing
+  lists.rs      list downloads, caching, and !#include splicing
 tools/
   resources/    Node builder for the uBlock Origin resource library
   auth/

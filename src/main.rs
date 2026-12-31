@@ -9,6 +9,9 @@ mod domains;
 mod error;
 mod filter;
 mod lists;
+mod lists_includes;
+#[cfg(test)]
+mod lists_tests;
 mod net_guard;
 mod proxy;
 mod state;

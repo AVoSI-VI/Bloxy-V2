@@ -2,6 +2,7 @@
 //! without a second schema.
 
 mod limits;
+mod source;
 mod validate;
 mod validate_limits;
 
@@ -11,6 +12,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub use limits::*;
+pub use source::ListSource;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -91,11 +93,11 @@ impl Default for DnsConfig {
             upstream_timeout_ms: 3000,
             block_response: BlockResponse::NullAddress,
             block_ttl: 60,
-            blocklists: vec![ListSource {
-                name: "StevenBlack unified hosts".into(),
-                url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts".into(),
-                enabled: true,
-            }],
+            blocklists: vec![ListSource::new(
+                "StevenBlack unified hosts",
+                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+                true,
+            )],
             blocked_domains: Vec::new(),
             allowed_domains: Vec::new(),
         }
@@ -125,31 +127,31 @@ impl Default for FilteringConfig {
             enabled: true,
             cosmetic_filtering: true,
             lists: vec![
-                ListSource {
-                    name: "uBO filters".into(),
-                    url: "https://ublockorigin.github.io/uAssets/filters/filters.txt".into(),
-                    enabled: true,
-                },
-                ListSource {
-                    name: "uBO badware".into(),
-                    url: "https://ublockorigin.github.io/uAssets/filters/badware.txt".into(),
-                    enabled: true,
-                },
-                ListSource {
-                    name: "uBO privacy".into(),
-                    url: "https://ublockorigin.github.io/uAssets/filters/privacy.txt".into(),
-                    enabled: true,
-                },
-                ListSource {
-                    name: "EasyList".into(),
-                    url: "https://easylist.to/easylist/easylist.txt".into(),
-                    enabled: true,
-                },
-                ListSource {
-                    name: "EasyPrivacy".into(),
-                    url: "https://easylist.to/easylist/easyprivacy.txt".into(),
-                    enabled: true,
-                },
+                trusted_list(
+                    "uBO filters",
+                    "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+                    true,
+                ),
+                trusted_list(
+                    "uBO badware",
+                    "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+                    true,
+                ),
+                trusted_list(
+                    "uBO privacy",
+                    "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+                    true,
+                ),
+                trusted_list(
+                    "EasyList",
+                    "https://easylist.to/easylist/easylist.txt",
+                    false,
+                ),
+                trusted_list(
+                    "EasyPrivacy",
+                    "https://easylist.to/easylist/easyprivacy.txt",
+                    false,
+                ),
             ],
             custom_rules: Vec::new(),
             resources_url: default_resources_url(),
@@ -196,17 +198,14 @@ impl Default for AdminConfig {
     }
 }
 
-/// A remote filter list or hosts list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListSource {
-    pub name: String,
-    pub url: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
 fn default_true() -> bool {
     true
+}
+
+fn trusted_list(name: &str, url: &str, trusted: bool) -> ListSource {
+    let mut source = ListSource::new(name, url, true);
+    source.trusted = Some(trusted);
+    source
 }
 
 impl Config {
@@ -215,7 +214,14 @@ impl Config {
         // Windows editors commonly save UTF-8 with a byte order mark, which
         // JSON does not permit.
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        serde_json::from_str(text).context("parsing config")
+        let mut config: Self = serde_json::from_str(text).context("parsing config")?;
+        config.resolve_list_trust();
+        Ok(config)
+    }
+
+    /// Apply the default trust of a missing `trusted` key on filter lists.
+    pub fn resolve_list_trust(&mut self) {
+        source::resolve_filter_trust(&mut self.filtering.lists);
     }
 
     /// DNS blocklists followed by filter lists, in configuration order.
@@ -243,11 +249,10 @@ impl Config {
 
     /// Synthetic list source used to download and report the resource library.
     pub fn library_source(&self) -> Option<ListSource> {
-        self.filtering.resources_url.as_ref().map(|url| ListSource {
-            name: "Resource library".into(),
-            url: url.clone(),
-            enabled: true,
-        })
+        self.filtering
+            .resources_url
+            .as_ref()
+            .map(|url| ListSource::new("Resource library", url.clone(), true))
     }
 }
 

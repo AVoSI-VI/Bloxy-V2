@@ -2,17 +2,46 @@
 //! `adblock` engine.
 
 mod cosmetic;
+mod preprocess;
 mod request_type;
 mod resources;
+#[cfg(test)]
+#[path = "resources_tests.rs"]
+mod resources_tests;
 
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
-use adblock::resources::InMemoryResourceStorage;
+use adblock::resources::{InMemoryResourceStorage, PermissionMask};
 use adblock::Engine;
 
 pub use cosmetic::{CosmeticPayload, PageNames};
+use preprocess::preprocess;
+pub use preprocess::TokenTable;
 pub use request_type::request_type_for;
 pub use resources::load_library;
+
+/// Bit 0 is the permission uBlock Origin uses for scriptlets marked
+/// `requiresTrust`. The resource library writes `permission: 1` for those.
+const TRUSTED_LIST_PERMISSIONS: PermissionMask = PermissionMask::from_bits(1);
+
+/// One filter list ready to compile. Tests may pass `(name, text)`, which is
+/// treated as untrusted.
+#[derive(Debug, Clone)]
+pub struct FilterList {
+    pub name: String,
+    pub text: String,
+    pub trusted: bool,
+}
+
+impl From<(String, String)> for FilterList {
+    fn from((name, text): (String, String)) -> Self {
+        Self {
+            name,
+            text,
+            trusted: false,
+        }
+    }
+}
 
 /// What the proxy should do with a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,28 +61,57 @@ pub struct FilterEngine {
     engine: Engine,
     /// Names of the lists compiled into this engine, for the admin UI.
     pub sources: Vec<String>,
+    /// Unknown `!#if` tokens seen while building, first appearance first.
+    pub unknown_tokens: Vec<String>,
 }
 
 impl FilterEngine {
-    /// Compiles `lists` (raw filter list text, paired with a display name) plus
-    /// any freeform `custom_rules` into a matching engine.
-    pub fn build(
-        lists: Vec<(String, String)>,
+    /// Compiles `lists` plus any freeform `custom_rules` into a matching engine.
+    /// Each list and the custom rules pass through the `!#if` preprocessor.
+    /// Trusted lists and the custom rules receive the restricted-scriptlet bit.
+    pub fn build<L>(
+        lists: Vec<L>,
         custom_rules: &[String],
         resources: Option<InMemoryResourceStorage>,
-    ) -> Self {
+    ) -> Self
+    where
+        L: Into<FilterList>,
+    {
         // Debug mode keeps the original rule text so the UI can explain why a
         // request was blocked.
         let mut set = FilterSet::new(true);
         let mut sources = Vec::with_capacity(lists.len());
+        let mut unknown_tokens = Vec::new();
+        let tokens = TokenTable::phase9();
 
-        for (name, text) in lists {
-            set.add_filter_list(text, ParseOptions::default());
-            sources.push(name);
+        for list in lists {
+            let list = list.into();
+            let processed = preprocess(&list.text, &tokens);
+            if processed.lines_removed > 0 || !processed.unknown_tokens.is_empty() {
+                tracing::info!(
+                    list = %list.name,
+                    lines_removed = processed.lines_removed,
+                    unknown_tokens = processed.unknown_tokens.len(),
+                    "list directives applied"
+                );
+            }
+            remember_unknown(&mut unknown_tokens, processed.unknown_tokens);
+            set.add_filter_list(processed.text, parse_options(list.trusted));
+            sources.push(list.name);
         }
 
         if !custom_rules.is_empty() {
-            set.add_filter_list(custom_rules.join("\n"), ParseOptions::default());
+            let processed = preprocess(&custom_rules.join("\n"), &tokens);
+            if processed.lines_removed > 0 || !processed.unknown_tokens.is_empty() {
+                tracing::info!(
+                    list = "custom",
+                    lines_removed = processed.lines_removed,
+                    unknown_tokens = processed.unknown_tokens.len(),
+                    "list directives applied"
+                );
+            }
+            remember_unknown(&mut unknown_tokens, processed.unknown_tokens);
+            set.add_filter_list(processed.text, parse_options(true));
             sources.push(format!("custom ({} rules)", custom_rules.len()));
         }
 
@@ -62,13 +120,18 @@ impl FilterEngine {
             engine.use_resource_storage(resources);
         }
 
-        Self { engine, sources }
+        Self {
+            engine,
+            sources,
+            unknown_tokens,
+        }
     }
 
     pub fn empty() -> Self {
         Self {
             engine: Engine::new_with_filter_set(FilterSet::new(true)),
             sources: Vec::new(),
+            unknown_tokens: Vec::new(),
         }
     }
 
@@ -106,6 +169,25 @@ impl FilterEngine {
         match result.rewritten_url {
             Some(rewritten) if rewritten != url => Decision::Rewrite { url: rewritten },
             _ => Decision::Allow,
+        }
+    }
+}
+
+fn parse_options(trusted: bool) -> ParseOptions {
+    ParseOptions {
+        permissions: if trusted {
+            TRUSTED_LIST_PERMISSIONS
+        } else {
+            PermissionMask::default()
+        },
+        ..ParseOptions::default()
+    }
+}
+
+fn remember_unknown(into: &mut Vec<String>, tokens: Vec<String>) {
+    for token in tokens {
+        if !into.iter().any(|seen| seen == &token) {
+            into.push(token);
         }
     }
 }
@@ -172,7 +254,11 @@ mod tests {
 
     #[test]
     fn custom_rules_are_applied() {
-        let engine = FilterEngine::build(Vec::new(), &["||tracker.test^".to_string()], None);
+        let engine = FilterEngine::build(
+            Vec::<(String, String)>::new(),
+            &["||tracker.test^".to_string()],
+            None,
+        );
         assert!(matches!(
             engine.check(
                 "https://tracker.test/pixel.gif",

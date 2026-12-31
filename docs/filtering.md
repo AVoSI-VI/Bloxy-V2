@@ -13,6 +13,8 @@ does not yet change a response.
 | Generic class and id rules (`##.ad`, `###banner`) | Phase 7 | Matched against names in the served HTML |
 | Procedural cosmetic rules (`:has-text` and friends) | Phase 11 | Rejected as CSS from Phase 7 so they cannot void a stylesheet |
 | Scriptlets (`##+js`) | Phase 8 | Need the resource library; a host is required |
+| Restricted `trusted-` scriptlets | Phase 9 | Only from a trusted list or the custom rules |
+| `!#if` / `!#include` | Phase 9 | Directives evaluated at engine build; includes spliced at download |
 | `$redirect` and `$csp` | Phase 10 | |
 | HTML filters and `replace=` | Phase 14 | |
 | Remaining uBlock Origin rule kinds adblock drops | Phase 15 | |
@@ -69,6 +71,23 @@ the same way as the style hash. adblock 0.14 rejects a generic `##+js(...)`
 rule, so a scriptlet rule needs a host. The five default lists measured on
 2026-12-31 held 2732 `+js(...)` rules, and every one named a scriptlet or
 alias in the 1.78.2 library.
+
+## List directives and trust (Phase 9)
+
+Filter lists are downloaded, then every allowed `!#include` is fetched and spliced
+into the cache. An include must stay on the list's host and in or below the
+list's directory. Nested includes are followed, up to `MAX_INCLUDES` (32). A
+failed include fails that refresh and keeps the previous cache. DNS blocklists
+and the resource library are not expanded.
+
+At engine build, `!#if` / `!#else` / `!#endif` are evaluated. In this phase
+`ext_ublock` and `env_chromium` are true and every other known token is false.
+An unknown token keeps both branches. Custom rules use the same evaluator.
+
+Each filter list has a `trusted` flag. When the key is absent, the three default
+uBlock Origin list URLs are trusted and every other URL is not. Only a trusted
+list or the custom rules may run a scriptlet whose library entry has
+`permission: 1`.
 
 ## Engine
 

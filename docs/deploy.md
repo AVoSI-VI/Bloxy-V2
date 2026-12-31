@@ -42,7 +42,7 @@ binary rejects unknown keys, so a downgrade needs those keys removed.
 | `dns.allowed_domains` | `[]` | overrides blocklists and blocked domains |
 | `filtering.enabled` | `true` | |
 | `filtering.cosmetic_filtering` | `true` | inject hiding CSS into HTML |
-| `filtering.lists` | five default lists | `{name, url, enabled}` |
+| `filtering.lists` | five default lists | `{name, url, enabled, trusted}`; a missing `trusted` is true for the three uBlock Origin list URLs and false otherwise |
 | `filtering.custom_rules` | `[]` | uBlock Origin / Adblock Plus syntax |
 | `filtering.resources_url` | project `resources.json` URL | resource library; `null` turns scriptlets off; field-level default so an existing `filtering` object still gets the project URL |
 | `admin.listen` | `127.0.0.1:8081` | restart to apply |
@@ -119,3 +119,4 @@ These are compile-time constants, not `config.json` keys.
 | `BROTLI_QUALITY` | `4` | `src/config/limits.rs` |
 | `GZIP_LEVEL` | `6` | `src/config/limits.rs` |
 | `MIN_RESOURCES` | `50` | `src/config/limits.rs` |
+| `MAX_INCLUDES` | `32` | `src/config/limits.rs` |

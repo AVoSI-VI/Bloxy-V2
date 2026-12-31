@@ -98,6 +98,23 @@ function renderLists(elementId, statuses, section) {
     });
     toggleCell.append(toggle);
 
+    const trustCell = document.createElement("td");
+    if (section === "filtering") {
+      const trust = document.createElement("input");
+      trust.type = "checkbox";
+      trust.checked = Boolean(status.trusted);
+      trust.title = status.trusted
+        ? "This list may use restricted scriptlets"
+        : "Mark this list as trusted";
+      trust.addEventListener("change", () => {
+        const source = listSources(section).find((entry) => entry.url === status.url);
+        if (!source) return;
+        source.trusted = trust.checked;
+        saveConfig({ immediate: true });
+      });
+      trustCell.append(trust);
+    }
+
     const nameCell = document.createElement("td");
     nameCell.textContent = status.name;
 
@@ -134,7 +151,11 @@ function renderLists(elementId, statuses, section) {
     });
     removeCell.append(remove);
 
-    row.append(toggleCell, nameCell, urlCell, sizeCell, updatedCell, removeCell);
+    if (section === "filtering") {
+      row.append(toggleCell, trustCell, nameCell, urlCell, sizeCell, updatedCell, removeCell);
+    } else {
+      row.append(toggleCell, nameCell, urlCell, sizeCell, updatedCell, removeCell);
+    }
     body.append(row);
   });
 }
@@ -147,7 +168,12 @@ function wireAddList(formId, nameId, urlId, section) {
     if (!url) return;
 
     const sources = listSources(section);
-    sources.push({ name: name || url, url, enabled: true });
+    sources.push({
+      name: name || url,
+      url,
+      enabled: true,
+      trusted: section === "filtering" ? false : undefined,
+    });
     $(nameId).value = "";
     $(urlId).value = "";
 

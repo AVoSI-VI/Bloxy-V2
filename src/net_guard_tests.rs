@@ -229,12 +229,12 @@ async fn list_redirect_to_loopback_fails() {
     let policy = NetPolicy::new(false, Vec::new());
     let http = crate::lists::client(&limits, policy.clone());
     let store = Arc::new(crate::store::MemStore::new());
-    let sources = [crate::config::ListSource {
-        name: "redir".into(),
-        url: format!("http://{addr}/list.txt"),
-        enabled: true,
-    }];
-    let statuses = crate::lists::refresh(&http, store, &sources, &limits, &policy).await;
+    let sources = [crate::config::ListSource::new(
+        "redir",
+        format!("http://{addr}/list.txt"),
+        true,
+    )];
+    let statuses = crate::lists::refresh(&http, store, &sources, &limits, &policy, false).await;
     let error = statuses[0].error.as_deref().unwrap_or("");
     assert!(
         error.contains("destination policy") || !error.is_empty(),

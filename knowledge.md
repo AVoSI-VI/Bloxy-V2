@@ -101,6 +101,20 @@ Confirmed on 2026-12-30 by reading sources on GitHub and crates.io; nothing was 
 - uBlock Origin on `master`: `src/js/resources/` holds `scriptlets.js` and about thirty
   module files. `src/js/redirect-resources.js` is a module whose default export is a `Map`;
   one entry has `requiresTrust: true` and one has `params`.
+- Confirmed on 2026-12-31 by reading uBlock Origin `master`
+  `src/js/static-filtering-parser.js` and `src/js/assets.js`: `!#if` accepts tokens, `!`,
+  `&&`, `||` and one wrapping pair of parentheses. An unknown token that does not start with
+  `cap_` makes the expression unknown and both branches are kept; an unknown `cap_*` token is
+  false. `!#include` is resolved against the parent list URL, may name a subdirectory of the
+  root list directory, rejects `..` and absolute URLs, follows nested includes, and fails the
+  whole list fetch if any include fails. Includes in a discarded `!#if` slice are not fetched
+  by uBO; bloxy still fetches them so the spliced cache stays valid when the token table
+  changes.
+- The five default filter lists as fetched on 2026-12-31: `filters.txt` has 11 `!#include`
+  lines, one of them `filters-mobile.txt` inside `!#if env_mobile`; `privacy.txt` includes
+  `resource-abuse.txt`; EasyList and EasyPrivacy have neither `!#if` nor `!#include`. The
+  included files had no nested includes. Tokens used: `cap_html_filtering`, `env_safari`,
+  `ext_ubol`, `env_mobile`, `env_firefox`, `env_chromium`, `cap_ipaddress`, `ext_devbuild`.
 - uBlock Origin's `filters.txt` as served on 2026-12-30 (last modified 2026-12-28,
   `Expires: 5 days`), first 40 KB only: it has `!#if` blocks on `cap_html_filtering`,
   `env_mobile`, `env_chromium`, `env_firefox` and `ext_ubol`, several with `!#else`; rules
@@ -180,9 +194,11 @@ by a test at the start of the phase that depends on it:
   the function, its dependencies, and `setConstant("a", "true")`. A generic `##+js(...)`
   rule is rejected as `GenericScriptInject`. Node imported uBlock Origin's modules.
   GitHub's `releases/latest` for `gorhill/uBlock` named `1.78.2`.
-- How a permission mask is constructed for `ParseOptions`; what uBlock Origin does with an
-  `!#if` token it does not know and with an `!#include` inside an included file; and whether
-  the five default filter lists contain `!#include` lines (Phase 9).
+- Confirmed on 2026-12-31 against adblock 0.14.0 (read): `ParseOptions.permissions` is a
+  `PermissionMask`. `PermissionMask::from_bits(1)` is the bit the resource library writes as
+  `permission: 1` for `requiresTrust`. A scriptlet lookup appends `.js` when the rule omits
+  it, so a fixture alias must be the name without `.js` or the canonical name must end in
+  `.js`.
 - The form of `BlockerResult.redirect`: a `data:` URL or something else (Phase 10).
 - Browsers (Phase 11; by hand): `insertRule` on the sheet of a `<style>` element that a policy
   allowed by hash is itself allowed; a `<script type="application/json">` block is not subject
@@ -244,7 +260,9 @@ under **How to verify each phase** and the seams tests are built on are under **
   decision not to cache the generic result (`B5`) was taken on the release figures, because
   release is what ships.
 - Engine build of the five default lists on a debug build: 1.075 s with adblock 0.13.3,
-  1.223 s with 0.14.0 and `css-validation` (Phase 7, run, one run each).
+  1.223 s with 0.14.0 and `css-validation` (Phase 7, run, one run each). After Phase 9 spliced
+  the includes, a release rebuild of those five lists took about 0.13 s on the same machine
+  (Phase 9, run, one start).
 - Connection reuse is measured by counting accepts at a test origin. One keep-alive proxy
   connection alternating between two origins opened 4 origin connections without the idle
   pool and 2 with it (Phase 6, run).
@@ -260,6 +278,15 @@ under **How to verify each phase** and the seams tests are built on are under **
 Taken on 2026-12-31 from the progress logs of Phases 0 to 7 in `history/`, written on
 2026-12-30. The traps `refactor.md` names as invariants the code must keep are under
 **Implementation notes** and are not repeated here.
+
+Pitfalls of finishing a phase (Phase 9):
+
+- Asking to implement the next phase of `refactor.md` is a request to make that
+  phase's commit. Each phase ends with a `Commit:` step and a one-line message, and
+  **Rules for this work** says each phase is one commit. A general "only commit when
+  asked" rule does not cancel that step. Treating the phase commit as optional left
+  Phase 9 uncommitted after the code was done (Josh, 2026-12-31). Do not invent
+  extra commits beyond the phase message.
 
 Pitfalls of tests (Phases 1, 3, 4 and 5):
 
@@ -285,9 +312,11 @@ Pitfalls of the resource library (Phase 8):
 - adblock 0.14 rejects a generic `##+js(...)` rule as `GenericScriptInject`. A scriptlet
   rule needs a host. Seen in a unit test on 2026-12-31.
 - `cargo test --locked published_library_loads_when_env_set -- --exact` matches nothing.
-  The full name is `filter::resources::tests::published_library_loads_when_env_set`.
+  The full name is `filter::resources_tests::published_library_loads_when_env_set`.
 - The default library URL returned 404 on 2026-12-31 because the `resources` release had
   not been published. A missing cache builds the engine without scriptlets.
+- adblock looks up a scriptlet by appending `.js` when the rule omits it. A fixture alias
+  `trusted-bloxy` is not found; the canonical name `bloxy-trusted.js` is (Phase 9, run).
 
 Pitfalls of the line limit (Phases 5, 6 and 7):
 

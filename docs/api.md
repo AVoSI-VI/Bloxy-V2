@@ -36,7 +36,7 @@ other JSON routes accept up to 2 MiB.
 
 | method and path | auth | request | success | test |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/status` | session or token | | `200 Status`, including `resource_library` (`ListStatus` or `null`) | yes |
+| `GET /api/v1/status` | session or token | | `200 Status`, including `resource_library` (`ListStatus` or `null`). Each `ListStatus` has `trusted` | yes |
 | `GET /api/v1/config` | session or token | | `200 Config` | yes |
 | `PUT /api/v1/config` | session or token | `Config` that passes `Config::validate` | `200 {ok, restart_required}` | yes |
 | `POST /api/v1/reload` | session or token | | `200 {ok}` | yes |

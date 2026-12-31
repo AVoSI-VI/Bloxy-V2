@@ -248,11 +248,7 @@ async fn refresh_error_survives_a_later_config_save() {
             token = crate::auth::issue_token(store).unwrap();
             let mut config = Config::default();
             disable_lists(&mut config);
-            config.dns.blocklists = vec![ListSource {
-                name: "broken".into(),
-                url: url.clone(),
-                enabled: true,
-            }];
+            config.dns.blocklists = vec![ListSource::new("broken", url.clone(), true)];
             store.save_config(&config).unwrap();
         });
         (store, state, app, token)
@@ -285,11 +281,7 @@ async fn list_body_over_the_cap_fails_without_reading_the_whole_stream() {
         ..crate::config::LimitsConfig::default()
     };
     let http = crate::lists::client_for_tests(&limits);
-    let sources = [ListSource {
-        name: "huge".into(),
-        url: url.clone(),
-        enabled: true,
-    }];
+    let sources = [ListSource::new("huge", url.clone(), true)];
 
     let started = std::time::Instant::now();
     let statuses = tokio::time::timeout(
@@ -300,6 +292,7 @@ async fn list_body_over_the_cap_fails_without_reading_the_whole_stream() {
             &sources,
             &limits,
             &crate::net_guard::NetPolicy::allowing_loopback(Vec::new()),
+            false,
         ),
     )
     .await

@@ -34,6 +34,11 @@ fn rebuild_plan_follows_the_table() {
     let plan = RebuildPlan::from_diff(&previous, &library);
     assert!(!plan.domains && plan.filter && !plan.bypass);
 
+    let mut trust = previous.clone();
+    trust.filtering.lists[0].trusted = Some(false);
+    let plan = RebuildPlan::from_diff(&previous, &trust);
+    assert!(!plan.domains && plan.filter && !plan.bypass);
+
     let mut bypass = previous.clone();
     bypass.proxy.mitm_bypass.push("pinned.test".into());
     let plan = RebuildPlan::from_diff(&previous, &bypass);

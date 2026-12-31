@@ -118,7 +118,7 @@ impl AppState {
     }
 
     fn create(store: Arc<dyn Store>, clock: Arc<dyn Clock>) -> Result<Arc<Self>> {
-        let config = match store.load_config()? {
+        let mut config = match store.load_config()? {
             Some(config) => config,
             None => {
                 let config = Config::default();
@@ -126,6 +126,7 @@ impl AppState {
                 config
             }
         };
+        config.resolve_list_trust();
         config.validate_startup()?;
         let auth = AuthState::load(store.clone(), clock.clone(), &config.limits)?;
         let ca = Arc::new(CertAuthority::load_or_create(
@@ -209,6 +210,7 @@ impl AppState {
         let previous = self.config();
         let mut next = (*previous).clone();
         change(&mut next);
+        next.resolve_list_trust();
         next.validate()
             .map_err(|error| Error::invalid_input(error.to_string()))?;
 
@@ -258,22 +260,34 @@ impl AppState {
             &config.dns.blocklists,
             &config.limits,
             &policy,
+            false,
         )
         .await;
-        let mut filter_sources = config.filtering.lists.clone();
-        if let Some(library) = config.library_source() {
-            filter_sources.push(library);
-        }
         let filters = lists::refresh(
             &self.http,
             self.store.clone(),
-            &filter_sources,
+            &config.filtering.lists,
             &config.limits,
             &policy,
+            true,
         )
         .await;
+        let library = if let Some(source) = config.library_source() {
+            lists::refresh(
+                &self.http,
+                self.store.clone(),
+                std::slice::from_ref(&source),
+                &config.limits,
+                &policy,
+                false,
+            )
+            .await
+        } else {
+            Vec::new()
+        };
         self.remember_refresh_results(&dns);
         self.remember_refresh_results(&filters);
+        self.remember_refresh_results(&library);
         self.reload().await;
     }
 
@@ -362,7 +376,7 @@ impl AppState {
         let store = self.store.clone();
         let sources = config.filtering.lists.clone();
         let filter_lists = match tokio::task::spawn_blocking(move || {
-            lists::load_cached(store.as_ref(), &sources)
+            lists::load_cached_filters(store.as_ref(), &sources)
         })
         .await
         {
@@ -397,7 +411,11 @@ impl AppState {
                 {
                     self.list_errors.write().insert(url.clone(), error);
                 }
-                tracing::info!(filter_lists = filter.sources.len(), "filter engine rebuilt");
+                tracing::info!(
+                    filter_lists = filter.sources.len(),
+                    unknown_tokens = filter.unknown_tokens.len(),
+                    "filter engine rebuilt"
+                );
                 *self.filter.write() = Arc::new(filter);
                 #[cfg(test)]
                 self.rebuilds

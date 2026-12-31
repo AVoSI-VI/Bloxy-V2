@@ -51,6 +51,8 @@ pub const BROTLI_QUALITY: u32 = 4;
 pub const GZIP_LEVEL: u32 = 6;
 /// Fewest entries a resource library may hold before it is treated as broken.
 pub const MIN_RESOURCES: usize = 50;
+/// Most `!#include` files followed for one root filter list, nested includes included.
+pub const MAX_INCLUDES: usize = 32;
 /// Default download URL of the published resource library.
 pub const DEFAULT_RESOURCES_URL: &str =
     "https://github.com/AVoSI-VI/Bloxy-V2/releases/download/resources/resources.json";

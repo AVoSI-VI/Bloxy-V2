@@ -11,8 +11,11 @@ use serde::Serialize;
 
 use crate::clock::rfc3339;
 use crate::config::{LimitsConfig, ListSource};
+use crate::filter::FilterList;
 use crate::net_guard::{check_url_literal, NetPolicy, PolicyResolver};
 use crate::store::Store;
+
+use crate::lists_includes::splice_includes;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ListStatus {
@@ -26,6 +29,9 @@ pub struct ListStatus {
     /// Populated when the most recent refresh failed. The cached copy, if any,
     /// is still in use.
     pub error: Option<String>,
+    /// Effective trust of a filter list. Always false for DNS blocklists and
+    /// the resource library.
+    pub trusted: bool,
 }
 
 pub fn client(limits: &LimitsConfig, policy: std::sync::Arc<NetPolicy>) -> reqwest::Client {
@@ -60,12 +66,20 @@ pub async fn refresh(
     sources: &[ListSource],
     limits: &LimitsConfig,
     policy: &NetPolicy,
+    expand_includes: bool,
 ) -> Vec<ListStatus> {
     // Built as a plain loop rather than `.map()`: a closure returning a
     // borrowing future cannot be inferred as higher-ranked here.
     let mut pending = Vec::with_capacity(sources.len());
     for source in sources {
-        pending.push(refresh_one(http, store.clone(), source, limits, policy));
+        pending.push(refresh_one(
+            http,
+            store.clone(),
+            source,
+            limits,
+            policy,
+            expand_includes,
+        ));
     }
 
     stream::iter(pending)
@@ -80,12 +94,13 @@ async fn refresh_one(
     source: &ListSource,
     limits: &LimitsConfig,
     policy: &NetPolicy,
+    expand_includes: bool,
 ) -> ListStatus {
     if !source.enabled {
         return status(store.as_ref(), source, None);
     }
 
-    match fetch_one(http, store.clone(), source, limits, policy).await {
+    match fetch_one(http, store.clone(), source, limits, policy, expand_includes).await {
         Ok(()) => status(store.as_ref(), source, None),
         Err(error) => {
             tracing::warn!(url = %source.url, %error, "list refresh failed");
@@ -100,12 +115,36 @@ pub(crate) async fn fetch_one(
     source: &ListSource,
     limits: &LimitsConfig,
     policy: &NetPolicy,
+    expand_includes: bool,
 ) -> anyhow::Result<()> {
     let parsed = url::Url::parse(&source.url).context("list URL")?;
+    let mut text = download_text(http, &source.url, limits, policy).await?;
+    if expand_includes {
+        text = splice_includes(http, &parsed, text, limits, policy).await?;
+    }
+    let url = source.url.clone();
+    let name = source.name.clone();
+    let bytes = text.len();
+    tokio::task::spawn_blocking(move || store.write_list(&url, text.as_bytes()))
+        .await
+        .context("list write task panicked")??;
+
+    tracing::info!(name = %name, bytes, "list updated");
+    Ok(())
+}
+
+/// Downloads one URL under the list cap and destination policy.
+pub(crate) async fn download_text(
+    http: &reqwest::Client,
+    url: &str,
+    limits: &LimitsConfig,
+    policy: &NetPolicy,
+) -> anyhow::Result<String> {
+    let parsed = url::Url::parse(url).context("list URL")?;
     // IP-literal URLs skip the resolver, so classify them here as well.
     check_url_literal(policy, &parsed)?;
 
-    let mut response = http.get(&source.url).send().await?.error_for_status()?;
+    let mut response = http.get(url).send().await?.error_for_status()?;
 
     if let Some(length) = response.content_length() {
         anyhow::ensure!(
@@ -126,16 +165,30 @@ pub(crate) async fn fetch_one(
         body.extend_from_slice(&chunk);
     }
 
-    let text = String::from_utf8(body).context("list is not UTF-8")?;
-    let url = source.url.clone();
-    let name = source.name.clone();
-    let bytes = text.len();
-    tokio::task::spawn_blocking(move || store.write_list(&url, text.as_bytes()))
-        .await
-        .context("list write task panicked")??;
+    String::from_utf8(body).context("list is not UTF-8")
+}
 
-    tracing::info!(name = %name, bytes, "list updated");
-    Ok(())
+/// Reads cached filter lists with each source's effective trust.
+pub fn load_cached_filters(store: &dyn Store, sources: &[ListSource]) -> Vec<FilterList> {
+    sources
+        .iter()
+        .filter(|source| source.enabled)
+        .filter_map(|source| match store.read_list(&source.url) {
+            Ok(Some(text)) => Some(FilterList {
+                name: source.name.clone(),
+                text,
+                trusted: source.is_trusted(),
+            }),
+            Ok(None) => {
+                tracing::debug!(name = %source.name, "no cached copy yet");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(name = %source.name, %error, "could not read cached list");
+                None
+            }
+        })
+        .collect()
 }
 
 /// Reads the cached text of every enabled source, skipping any that have never
@@ -178,6 +231,7 @@ fn status(store: &dyn Store, source: &ListSource, error: Option<String>) -> List
         bytes,
         updated,
         error,
+        trusted: source.is_trusted(),
     }
 }
 

@@ -327,6 +327,9 @@ async fn status_includes_resource_library() {
     let body = json(response).await;
     assert!(body.get("resource_library").is_some());
     assert!(body["resource_library"].is_null());
+    assert_eq!(body["filter_lists"][0]["trusted"], true);
+    assert_eq!(body["filter_lists"][3]["trusted"], false);
+    assert_eq!(body["dns_lists"][0]["trusted"], false);
 }
 
 #[test]
