@@ -1,17 +1,15 @@
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
 use http_body_util::BodyExt;
-use hyper::body::{Body, Incoming};
-use hyper::header::{
-    HeaderValue, ACCEPT, ACCEPT_ENCODING, HOST, IF_RANGE, RANGE, REFERER, UPGRADE,
-};
+use hyper::body::Incoming;
+use hyper::header::{ACCEPT, ACCEPT_ENCODING, ORIGIN, REFERER, UPGRADE};
 use hyper::upgrade::OnUpgrade;
-use hyper::{Method, Request, Response, StatusCode, Uri};
+use hyper::{Method, Request, Response, StatusCode};
 
-use super::body::{empty_body, simple, ProxyBody};
-use super::headers::{header_contains, header_str, sanitise_response, strip_hop_by_hop};
-use super::target::{host_header, resolve_target, websocket_url, Target};
+use super::body::{simple, ProxyBody};
+use super::headers::{append_csp, header_contains, header_str, sanitise_response};
+use super::outbound::{build_outbound, relay_upgrade};
+use super::target::{resolve_target, websocket_url};
 use super::upstream::SendOpts;
 use super::Session;
 use crate::filter::{request_type_for, Decision};
@@ -49,6 +47,8 @@ pub(super) async fn forward(
     );
 
     let source_url = header_str(&req, REFERER.as_str()).unwrap_or_else(|| target.url.clone());
+    let origin = header_str(&req, ORIGIN.as_str());
+    let method_is_head = req.method() == Method::HEAD;
 
     let config = state.config();
     let mut url = target.url.clone();
@@ -65,11 +65,15 @@ pub(super) async fn forward(
             .check(&match_url, &source_url, request_type, req.method().as_str())
         {
             Decision::Block { rule } => {
-                return super::refuse(
+                return super::blocked_by_filter(session.as_ref(), &url, &rule);
+            }
+            redirect @ Decision::Redirect { .. } => {
+                return super::serve_redirect(
                     session.as_ref(),
                     &url,
-                    &rule,
-                    "blocked by bloxy (filter list)",
+                    redirect,
+                    origin.as_deref(),
+                    method_is_head,
                 );
             }
             Decision::Rewrite { url: rewritten } => {
@@ -79,6 +83,14 @@ pub(super) async fn forward(
             Decision::Allow => {}
         }
     }
+
+    let added_csp = if config.filtering.enabled {
+        state
+            .filter()
+            .csp_directives(&url, &source_url, request_type, req.method().as_str())
+    } else {
+        None
+    };
 
     state.stats.record_allowed(crate::stats::Source::Proxy);
 
@@ -152,6 +164,11 @@ pub(super) async fn forward(
         return relay_upgrade(response, client_upgrade, config.limits.proxy_tunnel_idle());
     }
 
+    let mut response = response;
+    if let Some(directives) = added_csp.as_deref() {
+        append_csp(&mut response, directives);
+    }
+
     let max_buffered = config.limits.max_buffered_body_bytes;
     if wants_cosmetics && super::rewrite::may_rewrite(&method, &response, max_buffered) {
         let permit = session
@@ -200,80 +217,4 @@ pub(super) async fn forward(
     }
 
     sanitise_response(response.map(|body| body.boxed()))
-}
-
-/// Rebuilds the request for the origin: origin-form URI, hop-by-hop headers
-/// removed, and `Accept-Encoding` narrowed when the body must be rewritten.
-fn build_outbound(
-    req: Request<Incoming>,
-    url: &str,
-    target: &Target,
-    pin_encodings: bool,
-    is_websocket: bool,
-    via_token: &str,
-) -> Result<(Request<ProxyBody>, bool)> {
-    let (mut parts, body) = req.into_parts();
-    let bodiless = body.is_end_stream();
-
-    let parsed: Uri = url.parse().context("re-parsing the target URL")?;
-    let path = parsed
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| String::from("/"));
-    parts.uri = path.parse().context("building the origin-form URI")?;
-
-    strip_hop_by_hop(&mut parts.headers, is_websocket);
-    super::headers::append_via(&mut parts.headers, via_token);
-
-    let host = host_header(&target.host, target.port, target.tls);
-    parts.headers.insert(
-        HOST,
-        HeaderValue::from_str(&host).context("building the Host header")?,
-    );
-
-    if pin_encodings {
-        parts.headers.remove(RANGE);
-        parts.headers.remove(IF_RANGE);
-        parts.headers.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static(super::rewrite::ACCEPTED_ENCODINGS),
-        );
-    }
-
-    Ok((Request::from_parts(parts, body.boxed()), bodiless))
-}
-
-fn relay_upgrade(
-    mut response: Response<Incoming>,
-    client_upgrade: Option<OnUpgrade>,
-    idle: std::time::Duration,
-) -> Response<ProxyBody> {
-    let Some(client_upgrade) = client_upgrade else {
-        return simple(
-            StatusCode::BAD_GATEWAY,
-            "origin switched protocols unexpectedly",
-        );
-    };
-    let Some(origin_upgrade) = response.extensions_mut().remove::<OnUpgrade>() else {
-        return simple(
-            StatusCode::BAD_GATEWAY,
-            "origin did not provide an upgradable stream",
-        );
-    };
-
-    tokio::spawn(async move {
-        match tokio::try_join!(client_upgrade, origin_upgrade) {
-            Ok((client, origin)) => {
-                let client = hyper_util::rt::TokioIo::new(client);
-                let origin = hyper_util::rt::TokioIo::new(origin);
-                if let Err(error) = super::connect::copy_idle(client, origin, idle).await {
-                    tracing::debug!(%error, "upgraded stream ended");
-                }
-            }
-            Err(error) => tracing::debug!(%error, "protocol upgrade failed"),
-        }
-    });
-
-    let (parts, _) = response.into_parts();
-    Response::from_parts(parts, empty_body())
 }

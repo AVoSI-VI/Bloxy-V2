@@ -26,23 +26,28 @@ pub(crate) fn load_library_storage(
     url: Option<&str>,
 ) -> (
     Option<adblock::resources::InMemoryResourceStorage>,
+    std::collections::HashMap<Vec<u8>, String>,
     Option<String>,
 ) {
     let Some(url) = url else {
-        return (None, None);
+        return (None, std::collections::HashMap::new(), None);
     };
     match store.read_list(url) {
         Ok(Some(text)) => match crate::filter::load_library(&text) {
-            Ok(storage) => (Some(storage), None),
+            Ok(storage) => (Some(storage), crate::filter::redirect_names(&text), None),
             Err(error) => {
                 tracing::warn!(%error, "resource library failed to load; building without scriptlets");
-                (None, Some(error))
+                (None, std::collections::HashMap::new(), Some(error))
             }
         },
-        Ok(None) => (None, None),
+        Ok(None) => (None, std::collections::HashMap::new(), None),
         Err(error) => {
             tracing::warn!(%error, "could not read cached resource library");
-            (None, Some(error.to_string()))
+            (
+                None,
+                std::collections::HashMap::new(),
+                Some(error.to_string()),
+            )
         }
     }
 }

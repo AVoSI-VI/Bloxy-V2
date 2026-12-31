@@ -1,6 +1,8 @@
 //! Loading of the downloaded adblock resource library.
 
-use adblock::resources::{InMemoryResourceStorage, Resource};
+use std::collections::HashMap;
+
+use adblock::resources::{InMemoryResourceStorage, Resource, ResourceType};
 
 use crate::config::MIN_RESOURCES;
 
@@ -39,4 +41,29 @@ pub fn load_library_at_least(
         ));
     }
     Ok(storage)
+}
+
+/// Maps each decoded redirect body to the library name that supplied it.
+pub fn redirect_names(text: &str) -> HashMap<Vec<u8>, String> {
+    let Ok(resources) = serde_json::from_str::<Vec<Resource>>(text) else {
+        return HashMap::new();
+    };
+    let mut names = HashMap::new();
+    for resource in resources {
+        if resource.permission.to_bits() != 0 {
+            continue;
+        }
+        if !resource.kind.supports_redirect() {
+            continue;
+        }
+        if !matches!(resource.kind, ResourceType::Mime(_)) {
+            continue;
+        }
+        use base64::Engine;
+        let Ok(body) = base64::engine::general_purpose::STANDARD.decode(&resource.content) else {
+            continue;
+        };
+        names.entry(body).or_insert(resource.name);
+    }
+    names
 }

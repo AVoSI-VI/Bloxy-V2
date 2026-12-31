@@ -173,8 +173,11 @@ origin. WebSocket upgrades are relayed through the tunnel. The outbound
 
 Requests are matched against the filter lists using the resource type from
 `Sec-Fetch-Dest`, falling back to `Accept` and the URL's file extension.
-Blocked requests get a `403`. The admin interface records what was blocked and
-which rule did it.
+Blocked requests still get a `403`, except when a `$redirect` rule has a
+replacement available in the resource library: that request gets a `200` with
+the library replacement. Matching `$csp` rules add a
+`Content-Security-Policy` header on document responses. The admin interface
+records what was blocked and which rule did it.
 
 **Cosmetic filters.** With interception on, HTML `GET` responses with status
 `200` are buffered and decompressed. Class and id names in that HTML are

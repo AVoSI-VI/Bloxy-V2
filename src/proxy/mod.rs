@@ -11,6 +11,7 @@ mod body;
 mod connect;
 mod forward;
 mod headers;
+mod outbound;
 mod pool;
 mod rewrite;
 mod target;
@@ -22,6 +23,8 @@ mod tests;
 mod tests_cosmetic;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_redirect;
 mod upstream;
 
 use pool::IdlePool;
@@ -145,6 +148,36 @@ async fn handle(req: Request<Incoming>, session: Arc<Session>) -> Response<Proxy
         return connect::handle_connect(req, session).await;
     }
     forward::forward(req, session).await
+}
+
+fn blocked_by_filter(session: &Session, target: &str, rule: &str) -> Response<ProxyBody> {
+    refuse(session, target, rule, "blocked by bloxy (filter list)")
+}
+
+fn serve_redirect(
+    session: &Session,
+    target: &str,
+    redirect: crate::filter::Decision,
+    origin: Option<&str>,
+    head: bool,
+) -> Response<ProxyBody> {
+    let crate::filter::Decision::Redirect {
+        rule,
+        name,
+        content_type,
+        body,
+    } = redirect
+    else {
+        unreachable!("serve_redirect is only called for Decision::Redirect");
+    };
+    let reason = format!("{rule} {name}");
+    session.proxy.state.stats.record_blocked(
+        Source::Proxy,
+        &session.client.ip().to_string(),
+        target,
+        &reason,
+    );
+    body::redirect_response(&content_type, body, origin, head)
 }
 
 fn refuse(session: &Session, target: &str, reason: &str, message: &str) -> Response<ProxyBody> {

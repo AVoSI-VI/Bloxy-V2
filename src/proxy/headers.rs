@@ -1,4 +1,4 @@
-use hyper::header::{ALT_SVC, CONNECTION};
+use hyper::header::{HeaderValue, ALT_SVC, CONNECTION, CONTENT_SECURITY_POLICY};
 use hyper::{Request, Response};
 
 use super::body::ProxyBody;
@@ -96,6 +96,15 @@ pub(super) fn has_via_token<T>(req: &Request<T>, token: &str) -> bool {
                 .map(|text| text.split(',').any(|part| part.contains(token)))
                 .unwrap_or(false)
         })
+}
+
+/// Adds `$csp` directives as one more policy header. Invalid values are dropped.
+pub(super) fn append_csp<B>(response: &mut Response<B>, directives: &str) {
+    if let Ok(value) = HeaderValue::from_str(directives) {
+        response
+            .headers_mut()
+            .append(CONTENT_SECURITY_POLICY, value);
+    }
 }
 
 /// Appends this instance's `Via` token, leaving any existing `Via` values.

@@ -1,8 +1,8 @@
 # Filtering
 
 What bloxy matches, and from which phase each kind of rule works. A row
-marked later is loaded today only if the engine already understands it; it
-does not yet change a response.
+marked with a future phase is loaded today only if the engine already
+understands it; it does not yet change a response.
 
 | kind | works from | notes |
 | --- | --- | --- |
@@ -15,11 +15,23 @@ does not yet change a response.
 | Scriptlets (`##+js`) | Phase 8 | Need the resource library; a host is required |
 | Restricted `trusted-` scriptlets | Phase 9 | Only from a trusted list or the custom rules |
 | `!#if` / `!#include` | Phase 9 | Directives evaluated at engine build; includes spliced at download |
-| `$redirect` and `$csp` | Phase 10 | |
+| `$redirect` | Phase 10 | Working: serves a replacement from the resource library |
+| `$csp` | Phase 10 | Working: adds a policy header to document and sub_frame responses |
 | HTML filters and `replace=` | Phase 14 | |
 | Remaining uBlock Origin rule kinds adblock drops | Phase 15 | |
 | AdGuard syntax in filter lists | Phase 16 | |
 | Browser-profile rule sets | Phase 17 | |
+
+## Redirect replacements and policy rules (Phase 10)
+
+A `$redirect` rule whose named resource is in the loaded library answers `200` with that
+resource's content type and bytes instead of the usual `403`. If the resource is missing,
+the request remains blocked with `403`. A standalone `redirect-rule=` does not itself
+replace a response.
+
+For `document` and `sub_frame` requests, matching `$csp` rules add their directives as an
+extra `Content-Security-Policy` response header. The header is added before cosmetic
+rewriting amends policies with hashes for bloxy's injected style and script blocks.
 
 ## Cosmetic rewriting (Phase 7)
 
@@ -61,8 +73,9 @@ bloxy --import-resources /tmp/bloxy-resources/resources.json
 
 An installation that wants a fixed library hosts that `resources.json` and
 points `filtering.resources_url` at it. Setting the key to `null` turns
-scriptlets off. A missing, short, or unreadable library is reported on
-`Status.resource_library` and the engine is built without resources.
+scriptlets and redirect replacements off. A missing, short, or unreadable
+library is reported on `Status.resource_library` and the engine is built
+without resources.
 
 When a library is loaded, a matching `+js(...)` rule injects
 `<script id="bloxy-scriptlets">`. The `<` of `<!--`, `<script` and

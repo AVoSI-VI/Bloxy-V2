@@ -53,13 +53,11 @@ pub(super) async fn handle_connect(
 
     if !intercept && config.filtering.enabled {
         let url = build_url(true, &host, port, "/");
-        if let Decision::Block { rule } = state.filter().check(&url, &url, "other", "CONNECT") {
-            return super::refuse(
-                session.as_ref(),
-                &target,
-                &rule,
-                "blocked by bloxy (filter list)",
-            );
+        match state.filter().check(&url, &url, "other", "CONNECT") {
+            Decision::Block { rule } | Decision::Redirect { rule, .. } => {
+                return super::blocked_by_filter(session.as_ref(), &target, &rule);
+            }
+            Decision::Rewrite { .. } | Decision::Allow => {}
         }
     }
 

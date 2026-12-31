@@ -2,15 +2,18 @@
 //! `adblock` engine.
 
 mod cosmetic;
+mod network;
 mod preprocess;
+mod request;
 mod request_type;
 mod resources;
 #[cfg(test)]
 #[path = "resources_tests.rs"]
-mod resources_tests;
+pub(crate) mod resources_tests;
+
+use std::collections::HashMap;
 
 use adblock::lists::{FilterSet, ParseOptions};
-use adblock::request::Request;
 use adblock::resources::{InMemoryResourceStorage, PermissionMask};
 use adblock::Engine;
 
@@ -18,7 +21,7 @@ pub use cosmetic::{CosmeticPayload, PageNames};
 use preprocess::preprocess;
 pub use preprocess::TokenTable;
 pub use request_type::request_type_for;
-pub use resources::load_library;
+pub use resources::{load_library, redirect_names};
 
 /// Bit 0 is the permission uBlock Origin uses for scriptlets marked
 /// `requiresTrust`. The resource library writes `permission: 1` for those.
@@ -55,6 +58,13 @@ pub enum Decision {
     Rewrite {
         url: String,
     },
+    /// Blocked, but the library has a replacement to serve instead.
+    Redirect {
+        rule: String,
+        name: String,
+        content_type: String,
+        body: Vec<u8>,
+    },
 }
 
 pub struct FilterEngine {
@@ -63,9 +73,15 @@ pub struct FilterEngine {
     pub sources: Vec<String>,
     /// Unknown `!#if` tokens seen while building, first appearance first.
     pub unknown_tokens: Vec<String>,
+    /// Decoded redirect bodies to the library name that supplied them.
+    redirect_names: HashMap<Vec<u8>, String>,
 }
 
 impl FilterEngine {
+    pub(crate) fn set_redirect_names(&mut self, redirect_names: HashMap<Vec<u8>, String>) {
+        self.redirect_names = redirect_names;
+    }
+
     /// Compiles `lists` plus any freeform `custom_rules` into a matching engine.
     /// Each list and the custom rules pass through the `!#if` preprocessor.
     /// Trusted lists and the custom rules receive the restricted-scriptlet bit.
@@ -124,6 +140,7 @@ impl FilterEngine {
             engine,
             sources,
             unknown_tokens,
+            redirect_names: HashMap::new(),
         }
     }
 
@@ -132,43 +149,7 @@ impl FilterEngine {
             engine: Engine::new_with_filter_set(FilterSet::new(true)),
             sources: Vec::new(),
             unknown_tokens: Vec::new(),
-        }
-    }
-
-    /// `source_url` is the page the request originated from, used for
-    /// first/third-party and domain-scoped rules. Pass the request URL itself
-    /// for top-level navigations.
-    pub fn check(&self, url: &str, source_url: &str, request_type: &str, method: &str) -> Decision {
-        let request = match Request::new(url, source_url, request_type, method) {
-            Ok(request) => request,
-            // adblock 0.14 rejects a non-empty source URL it cannot parse.
-            // 0.13 treated that as an empty source and still matched, so retry
-            // the same way: keep filtering, and treat the request as third-party.
-            Err(adblock::request::RequestError::SourceHostnameParseError) => {
-                match Request::new(url, "", request_type, method) {
-                    Ok(request) => request,
-                    Err(_) => return Decision::Allow,
-                }
-            }
-            // An unparseable request URL is not something the filter lists can
-            // express an opinion about.
-            Err(_) => return Decision::Allow,
-        };
-
-        let result = self.engine.check_network_request(&request);
-
-        if result.should_block() {
-            let rule = result
-                .filter
-                .as_ref()
-                .and_then(|info| info.raw_line.clone())
-                .unwrap_or_else(|| String::from("network filter"));
-            return Decision::Block { rule };
-        }
-
-        match result.rewritten_url {
-            Some(rewritten) if rewritten != url => Decision::Rewrite { url: rewritten },
-            _ => Decision::Allow,
+            redirect_names: HashMap::new(),
         }
     }
 }
@@ -193,111 +174,5 @@ fn remember_unknown(into: &mut Vec<String>, tokens: Vec<String>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blocks_a_matching_network_rule() {
-        let engine = FilterEngine::build(
-            vec![("test".into(), "||ads.example.com^\n".into())],
-            &[],
-            None,
-        );
-
-        let decision = engine.check(
-            "https://ads.example.com/banner.png",
-            "https://news.example/",
-            "image",
-            "GET",
-        );
-        assert!(matches!(decision, Decision::Block { .. }));
-
-        let allowed = engine.check(
-            "https://cdn.example.com/banner.png",
-            "https://news.example/",
-            "image",
-            "GET",
-        );
-        assert_eq!(allowed, Decision::Allow);
-    }
-
-    #[test]
-    fn exception_rules_win() {
-        let engine = FilterEngine::build(
-            vec![(
-                "test".into(),
-                "||ads.example.com^\n@@||ads.example.com/allowed.png\n".into(),
-            )],
-            &[],
-            None,
-        );
-
-        assert!(matches!(
-            engine.check(
-                "https://ads.example.com/blocked.png",
-                "https://news.example/",
-                "image",
-                "GET"
-            ),
-            Decision::Block { .. }
-        ));
-        assert_eq!(
-            engine.check(
-                "https://ads.example.com/allowed.png",
-                "https://news.example/",
-                "image",
-                "GET"
-            ),
-            Decision::Allow
-        );
-    }
-
-    #[test]
-    fn custom_rules_are_applied() {
-        let engine = FilterEngine::build(
-            Vec::<(String, String)>::new(),
-            &["||tracker.test^".to_string()],
-            None,
-        );
-        assert!(matches!(
-            engine.check(
-                "https://tracker.test/pixel.gif",
-                "https://news.example/",
-                "image",
-                "GET"
-            ),
-            Decision::Block { .. }
-        ));
-    }
-
-    #[test]
-    fn invalid_referer_still_matches_network_rules() {
-        let engine = FilterEngine::build(
-            vec![("test".into(), "||ads.example.com^\n".into())],
-            &[],
-            None,
-        );
-        assert!(matches!(
-            engine.check(
-                "https://ads.example.com/banner.png",
-                "not a url",
-                "image",
-                "GET"
-            ),
-            Decision::Block { .. }
-        ));
-    }
-
-    #[test]
-    fn unparseable_urls_are_allowed() {
-        let engine = FilterEngine::build(
-            vec![("test".into(), "||ads.example.com^\n".into())],
-            &[],
-            None,
-        );
-        assert_eq!(
-            engine.check("not a url", "https://news.example/", "image", "GET"),
-            Decision::Allow
-        );
-    }
-}
+#[path = "check_tests.rs"]
+mod check_tests;

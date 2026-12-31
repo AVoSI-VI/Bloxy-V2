@@ -167,32 +167,18 @@ pub async fn decode_passthrough(
         return Ok(response.map(|body| body.boxed()));
     }
 
-    let (mut parts, body) = response.into_parts();
+    let (parts, body) = response.into_parts();
     let collected = match buffer_body(body, max_buffered).await? {
         Buffered::Complete(bytes) => bytes,
         Buffered::Overflow { prefix, rest } => {
             return Ok(Response::from_parts(parts, prefixed_body(prefix, rest)));
         }
     };
-    let Some(decoded) = decode(&collected, coding, max_buffered) else {
-        return Ok(Response::from_parts(parts, super::full_body(collected)));
-    };
-    parts.headers.remove(CONTENT_ENCODING);
-    parts.headers.remove(TRANSFER_ENCODING);
-    parts.headers.insert(
-        CONTENT_LENGTH,
-        HeaderValue::from_str(&decoded.len().to_string())
-            .expect("a decimal length is a valid header value"),
-    );
-    add_accept_encoding_vary(&mut parts.headers);
-    Ok(Response::from_parts(
-        parts,
-        super::full_body(Bytes::from(decoded)),
-    ))
+    Ok(finish_decoded(parts, collected, coding, max_buffered))
 }
 
 fn restore_or_decode(
-    mut parts: hyper::http::response::Parts,
+    parts: hyper::http::response::Parts,
     collected: Bytes,
     client_encoding: Option<&str>,
     max_buffered: usize,
@@ -201,8 +187,17 @@ fn restore_or_decode(
     if coding == Coding::Identity || client_accepts(client_encoding, coding) {
         return Ok(Response::from_parts(parts, super::full_body(collected)));
     }
+    Ok(finish_decoded(parts, collected, coding, max_buffered))
+}
+
+fn finish_decoded(
+    mut parts: hyper::http::response::Parts,
+    collected: Bytes,
+    coding: Coding,
+    max_buffered: usize,
+) -> Response<ProxyBody> {
     let Some(decoded) = decode(&collected, coding, max_buffered) else {
-        return Ok(Response::from_parts(parts, super::full_body(collected)));
+        return Response::from_parts(parts, super::full_body(collected));
     };
     parts.headers.remove(CONTENT_ENCODING);
     parts.headers.remove(TRANSFER_ENCODING);
@@ -212,10 +207,7 @@ fn restore_or_decode(
             .expect("a decimal length is a valid header value"),
     );
     add_accept_encoding_vary(&mut parts.headers);
-    Ok(Response::from_parts(
-        parts,
-        super::full_body(Bytes::from(decoded)),
-    ))
+    Response::from_parts(parts, super::full_body(Bytes::from(decoded)))
 }
 
 struct Rewritten {

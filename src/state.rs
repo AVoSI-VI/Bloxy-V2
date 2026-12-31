@@ -395,10 +395,14 @@ impl AppState {
             if !enabled {
                 return (FilterEngine::empty(), None);
             }
-            let (resources, library_error) =
+            let (resources, redirect_names, library_error) =
                 load_library_storage(store.as_ref(), library_url.as_deref());
             (
-                FilterEngine::build(filter_lists, &custom_rules, resources),
+                {
+                    let mut engine = FilterEngine::build(filter_lists, &custom_rules, resources);
+                    engine.set_redirect_names(redirect_names);
+                    engine
+                },
                 library_error,
             )
         })

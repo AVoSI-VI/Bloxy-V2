@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0 to 9 are done and are recorded in `history/`. The open work is Phase 10 under
-**Phases**. Read **Redirects and policy rules** under **Architecture** before starting
+Phases 0 to 10 are done and are recorded in `history/`. The open work is Phase 11 under
+**Phases**. Read **In-page runtime** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -172,6 +172,9 @@ request or answer. Josh may change a `default` row; an implementing agent may no
 | list directives | `!#if`, `!#else` and `!#endif` are evaluated with a table of tokens. From Phase 9: `ext_ublock` and `env_chromium` are true and every other token is false. From Phase 14 `cap_html_filtering` is true as well, because bloxy then applies HTML filters and `replace=`. From Phase 17 the `env_` tokens follow the client's browser profile. `cap_user_stylesheet`, `env_mv3` and `ext_ubol` stay false. `!#include` is followed for a path below the list's own URL. | default |
 | list trust | Each list has a `trusted` flag. Only trusted lists and the custom rules may use the scriptlets uBlock Origin marks as requiring trust, `replace=`, `uritransform` and JavaScript rules. A new installation trusts the three uBlock Origin lists. In an existing configuration, an entry with one of those three URLs and no `trusted` key is trusted as well. | default, asked 2026-12-30 |
 | `$redirect` and `$csp` | A request matched by a `$redirect` rule is answered `200` with the replacement from the library. Directives from `$csp` rules are added to document responses as one more policy header. | request 2026-12-30 |
+| Phase 10 widening | Phase 10 also covers the replacement response's content-type, CORS and `HEAD` behaviour, the related proxy tests, and the documentation of those edge cases. | asked 2026-12-31 |
+| Phase 10 CORS Fetch-spec behaviour | A redirect replacement echoes the request's `Origin` in `Access-Control-Allow-Origin` and sets `Access-Control-Allow-Credentials: true` when `Origin` is present; when it is absent, CORS headers are omitted. This supersedes the earlier `*` fallback. | asked 2026-12-31 |
+| compatibility shims | Existing compatibility shims are kept so existing callers continue to work; Phase 10 does not remove them. | asked 2026-12-31 |
 | in-page runtime | `src/proxy/assets/runtime.js`, written for this project, is injected inline into rewritten pages. It runs procedural rules and reports new class and id names to `/.well-known/bloxy/`, a path the proxy answers itself on every host and never forwards. It runs in the page's own JavaScript world. | default |
 | automatic updates | Lists refresh on their own when they are older than their `! Expires:` value, five days when they give none; the resource library refreshes daily. `updates.enabled`, default `true`, turns this off. | default |
 | coverage report | Each filter engine build is followed by a report of what was loaded but cannot work: rejected rules, scriptlets the library lacks, procedural operators the runtime lacks, directives it did not understand. It is shown in the interface, served at `GET /api/v1/coverage`, printed by `--coverage-report`, and checked weekly in CI against a stored baseline. | default |
@@ -767,13 +770,14 @@ before it may use them.
 
 Added on 2026-12-30. `FilterEngine::check` returns one more decision: `Redirect { rule,
 content_type, body }`, taken from the `redirect` field of adblock's `BlockerResult` when the
-library has the named resource. The proxy answers it `200` with that content type and body,
-`Cache-Control: no-store`, and, so that a script reading the answer with `fetch` is not
-stopped by the browser, `Access-Control-Allow-Origin` set to the request's `Origin` (or `*`
-when there is none) with `Access-Control-Allow-Credentials: true`. It is counted and logged as
-a blocked request, with the rule and the replacement's name as the reason. A `CONNECT` that is
-only tunnelled cannot be given a replacement, so a redirect match there stays a `403`. When
-the library lacks the resource the request is blocked as before.
+library has the named resource. The proxy answers it `200` with that content type and body
+(`HEAD` has an empty body) and `Cache-Control: no-store`. When the request has an `Origin`,
+the response echoes it in `Access-Control-Allow-Origin` and sets
+`Access-Control-Allow-Credentials: true`; without `Origin`, no CORS headers are added,
+following Fetch. It is counted and logged as a blocked request, with the rule and the
+replacement's name as the reason. A `CONNECT` that is only tunnelled cannot be given a
+replacement, so a redirect match there stays a `403`. When the library lacks the resource the
+request is blocked as before.
 
 For requests of type `document` and `sub_frame`, `Engine::get_csp_directives` is asked for the
 directives of matching `$csp` rules, and a non-empty answer is added to the response as an
@@ -1245,9 +1249,9 @@ toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.14 (features embedded-domain-resolver, full-regex-handling, css-validation), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4, base64 0.22, serde rc; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.14.0, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules, scriptlets from a resource library, list directives, includes and trusted lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
-suite|cargo test --locked (241 passed on 2026-12-31); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3, 4, 5, 6, 7, 8 and 9 done|10 (redirects and policy rules) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists including generic class and id cosmetic rules, scriptlets from a resource library, redirect replacements and `$csp` policies, list directives, includes and trusted lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (263 passed on 2026-12-31); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4, 5, 6, 7, 8, 9 and 10 done|11 (in-page runtime) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1449,28 +1453,29 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-31 after Phase 9. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-31 after Phase 10. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/state.rs` | 485 |
+| `src/state.rs` | 489 |
 | `src/web/assets/index.html` | 480 |
 | `src/net_guard.rs` | 433 |
 | `src/web/assets/style.css` | 408 |
+| `src/filter/resources_tests.rs` | 385 |
 | `src/web/assets/app.js` | 383 |
 | `src/proxy/tests_hardening.rs` | 381 |
 | `history/auth-plan.md` | 375 |
 | `src/auth/mod.rs` | 368 |
 | `src/store/fs.rs` | 363 |
-| `src/web/tests/config.rs` | 355 |
+| `src/web/tests/config.rs` | 348 |
 | `src/web/tests/contract.rs` | 345 |
 | `src/proxy/rewrite/splice.rs` | 338 |
 | `src/config/mod.rs` | 334 |
 | `src/config/validate.rs` | 333 |
 | `src/auth/lockout.rs` | 303 |
-| `src/filter/mod.rs` | 303 |
+| `README.md` | 301 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
 
@@ -1537,7 +1542,7 @@ Not decisions. Each is a limit of standing between the browser and the network.
 
 | area | what to know |
 | --- | --- |
-| filtering until the phases land | `$redirect`, `$csp`, procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 10 to 16. List directives, includes and trusted scriptlets work from Phase 9. Scriptlets work from Phase 8 when a library is cached. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. An unspliced cache from before Phase 9 needs one refresh before includes apply. |
+| filtering until the phases land | Procedural rules, HTML filters, `replace=` and the rule kinds adblock drops do not work until Phases 11 to 16. `$redirect` replacements and `$csp` policies work from Phase 10. List directives, includes and trusted scriptlets work from Phase 9. Scriptlets work from Phase 8 when a library is cached. Generic class and id rules apply only to names in the served HTML. EasyList generichides `192.168.`, `127.0.0.1` and `localhost`. An unspliced cache from before Phase 9 needs one refresh before includes apply. |
 | open mode | With `auth_required` off, session-only routes answer `403`, so the password and token are managed with the command-line flags. |
 | re-serialised pages | A page an HTML filter applies to is parsed and written out again, as uBlock Origin does. Markup a browser would repair is repaired by bloxy first. |
 | memory | Each browser profile in use has its own engines, built in debug mode so a blocked event can name its rule. `limits.max_profiles` bounds how many exist. |
@@ -1569,7 +1574,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0 to 9 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0 to 10 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1584,6 +1589,7 @@ section as it was worked and its progress log.
 | 7 | generic cosmetic rules, page policy, and compression | `history/phase-07-generic-cosmetic.md` |
 | 8 | resource library and scriptlets | `history/phase-08-resource-library.md` |
 | 9 | list directives and trust | `history/phase-09-list-directives.md` |
+| 10 | `$redirect` replacements and `$csp` policies | `history/phase-10-redirect-csp.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1601,32 +1607,6 @@ before Phase 1; that is a change to this plan and goes through him.
 Phases 7 to 17 make filtering keep pace with current lists. Read the design sections from
 **Cosmetic filtering** to **Browser profiles and the page of a request** under
 **Architecture** before starting any of them; each phase names the one it implements.
-
-Phase 10 makes the proxy act on two more results the engine already computes: replacements
-for `$redirect` rules and policies from `$csp` rules. It builds on the library (Phase 8) and
-on `csp.rs` (Phase 7). The design is in **Redirects and policy rules** under **Architecture**.
-It touches `src/filter/mod.rs` and `src/proxy/`.
-
-### Phase 10: `$redirect` and `$csp` `[ ]`
-
-Files: changed `src/filter/mod.rs`, `src/proxy/forward.rs`, `src/proxy/connect.rs`,
-`src/proxy/body.rs`, `src/proxy/rewrite/mod.rs`, `docs/proxy.md`, `docs/filtering.md`,
-`README.md`.
-
-Reuse: `Decision` and `FilterEngine::check`; `proxy::body::full_body`; `Stats::record_blocked`;
-`base64`, direct since Phase 7; the library of Phase 8; the place in `forward` where response
-headers are cleaned, for the added policy header. No new dependency, config key, `Store`
-method or route.
-
-1. `[ ]` Confirm first, with tests against the fixture library: what `BlockerResult.redirect` holds for `||example.com/ads.js$script,redirect=noop.js`, for a `redirect-rule=` that stands alone and one that accompanies a block, and for an exception; and what `get_csp_directives` returns for one rule, for two, and for an exception. Record it in **Third-party behaviour** in `knowledge.md`.
-2. `[ ]` `Decision::Redirect` (`P17`): `check` returns it with the replacement's content type and bytes.
-3. `[ ]` `forward` answers it as designed: `200`, the headers listed in the design, counted and logged as blocked. `handle_connect` treats it as a block.
-4. `[ ]` `$csp` (`P17`): `FilterEngine::csp_directives` for `document` and `sub_frame` requests; `forward` adds the header before the rewriter amends policies.
-5. `[ ]` Tests: the replacement is served with its type and body; the cross-origin headers with and without an `Origin`; the event names the rule and the replacement; a rule naming a resource the library lacks blocks with `403`; a tunnelled `CONNECT` gets `403`; the policy header appears on a document and not on a script; an exception removes it; with an added policy that forbids inline script, bloxy's own blocks still carry a hash that allows them.
-6. `[ ]` Documentation: the `200` row in `docs/proxy.md`; `docs/filtering.md`; `README.md`; update **Interface contract** and **Gaps** here.
-7. `[ ]` Check by hand: find a default-list rule with `redirect=` (the lists have them for analytics and ad loaders), request its target with `curl -x http://127.0.0.1:8080 -i`, and see `200` with the neutral replacement where the commit before gave `403`; load a page that uses that script in a browser and confirm the console no longer reports it as failed. Record the rule and the site.
-8. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; add what the phase learned to `knowledge.md`; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-10-redirect-csp.md` and add one row to the table under **Phases**.
-9. `[ ]` Commit: `proxy: serve $redirect replacements and apply $csp rules`.
 
 Phase 11 puts a small script of bloxy's own into rewritten pages, which runs procedural rules
 and reports class and id names that appear after load. It builds on the cosmetic payload and

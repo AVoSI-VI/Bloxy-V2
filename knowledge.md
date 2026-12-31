@@ -199,14 +199,22 @@ by a test at the start of the phase that depends on it:
   `permission: 1` for `requiresTrust`. A scriptlet lookup appends `.js` when the rule omits
   it, so a fixture alias must be the name without `.js` or the canonical name must end in
   `.js`.
-- The form of `BlockerResult.redirect`: a `data:` URL or something else (Phase 10).
+- Confirmed on 2026-12-31 against adblock 0.14.0, built and run with the fixture library:
+  `BlockerResult.redirect` is a `data:{mime};base64,...` URL. `||example.com/ads.js$script,redirect=noop.js`
+  sets `should_block` true, `redirect` to that data URL, and `filter.raw_line` to the rule.
+  A standalone `redirect-rule=noop.js` leaves `should_block` false and `filter` empty, but still
+  fills `redirect`. The same `redirect-rule` plus a separate block sets `should_block` true,
+  fills `redirect`, and names the block rule, not the redirect-rule. An exception clears
+  `redirect` and sets `exception`. A missing resource or a `permission: 1` redirect leaves
+  `redirect` empty and still blocks when the rule is `$redirect=`.
 - Browsers (Phase 11; by hand): `insertRule` on the sheet of a `<style>` element that a policy
   allowed by hash is itself allowed; a `<script type="application/json">` block is not subject
   to `script-src`.
-- adblock's `$csp` handling as a carrier (Phase 14): that `get_csp_directives` returns every
-  matching rule's value and not only the first; that `@@...$csp` and `@@...$csp=value` except
-  all and one; that an arbitrary token is accepted as the value; that `method=`, `domain=`,
-  `to=` and party options are honoured for such rules.
+- Confirmed on 2026-12-31 against adblock 0.14.0, built and run: `get_csp_directives` returns
+  one rule's value as-is, joins two values with a comma in unspecified order, returns `None`
+  for `@@...$csp=value` and for `@@...$csp`, and returns `None` for a script request.
+  Still unconfirmed for Phase 14: that an arbitrary token is accepted as the value; that
+  `method=`, `domain=`, `to=` and party options are honoured for such rules.
 - `scraper`: that its selectors accept `:has()` with relative selectors, and that
   `Html::html()` writes the doctype. An XPath 1.0 crate that can be fed a tree built from
   html5ever's (`sxd-xpath` with `sxd-document` is the first to try). `fancy-regex`: that it
@@ -307,6 +315,17 @@ Pitfalls of tests (Phases 1, 3, 4 and 5):
   `src/web/tests/config.rs` serves a fixed status or a body that hangs. The one in
   `src/proxy/testkit.rs` serves a named origin body.
 
+Pitfalls of redirects and `$csp` (Phase 10):
+
+- A standalone `$redirect-rule` fills `BlockerResult.redirect` without setting
+  `should_block`. Serving a replacement whenever `redirect` is present would change
+  requests that bloxy currently allows. Serve a replacement only when `should_block`
+  is true and the data URL decodes (run, 2026-12-31).
+- adblock 0.14 refuses a redirect resource whose `permission` is not default. uBlock
+  Origin 1.78.2 marks `google-ima-dai.js` `requiresTrust`. The Phase 9 cache of the
+  five default lists had no `google-ima-dai` or `click2load` rule (read, 2026-12-31).
+- Two `$csp` values are joined with a comma; the order is not stable (run, 2026-12-31).
+
 Pitfalls of the resource library (Phase 8):
 
 - adblock 0.14 rejects a generic `##+js(...)` rule as `GenericScriptInject`. A scriptlet
@@ -344,6 +363,10 @@ Pitfalls of checking by hand (Phases 3, 5, 6 and 7):
 - The proxy refuses loopback destinations, so a test origin on `127.0.0.1` or `::1` cannot be
   reached through it: `curl -x` answers `403` and `blocked by bloxy (destination policy)`
   (Phases 5 and 6, run). Serve the test page on the machine's LAN address.
+- A default-list `$redirect` target that is also on the domain blocklist never
+  reaches the replacement path. Pick a host the domain set does not block, and
+  send `Sec-Fetch-Dest: script` or a `.js` path so the request type matches a
+  `$script` rule (Phase 10, run).
 - EasyList has `@@://192.168.$generichide`, so generic cosmetic rules are not applied on a
   `192.168.` address and a hand check of one looks like a failure. In Phase 7 a page on
   `192.168.9.168:18087` was not rewritten for the custom rule `##.bloxy-test-ad`; the same
@@ -408,6 +431,17 @@ Proxy:
 - `curl -x http://127.0.0.1:51253 -p telnet://example.com:22` failed with `CONNECT` `403`.
   `curl -x ... -I http://192.168.9.168:18082/` showed the origin's `Content-Length: 42`.
   `kill -TERM` logged `shutting down` (Phase 6).
+- Redirects (Phase 10): `||adnxs.com/*/sport1.js$script,redirect=noopjs` was not usable
+  for a hand check because `adnxs.com` is on the domain blocklist (`403` domain
+  blocklist). `curl -x http://127.0.0.1:18080 -H 'Sec-Fetch-Dest: script'
+  http://twnmm.com/js/x/adobe_audience_manager` matched
+  `||twnmm.com/js/*/adobe_audience_manager$script,redirect=noopjs` and returned `200`
+  `application/javascript` with body `(function() { 'use strict'; })();`. The same
+  URL without `Sec-Fetch-Dest` or a `.js` suffix is typed `other` and did not match
+  the `$script` rule. Headless Chrome without the CA trusted reported `script-failed`
+  after an HTTPS upgrade; with `--ignore-certificate-errors` it reported
+  `script-loaded`. `curl -I` of `http://goodnewsnetwork.org/` through the proxy
+  showed the list's `$csp` value on the `301`.
 - Cosmetic rules (Phase 7): with the custom rule `##.bloxy-test-ad`, a page on
   `10.1.0.5:18088` arrived with `<style id="bloxy-cosmetic">` holding
   `.bloxy-test-ad{display:none !important;}` and the header `Content-Security-Policy:
