@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0, 1, 2 and 4 are done and are recorded in `history/`. The open work is Phase 3 under
-**Phases**. Read **Password attempts** under **Architecture** before starting
+Phases 0, 1, 2, 3 and 4 are done and are recorded in `history/`. The open work is Phase 5 under
+**Phases**. Read **Destination policy** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -1218,8 +1218,8 @@ images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
 code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate
-suite|cargo test --locked (120 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2 and 4 done|3 (credentials, lockout, admin listener) not started
+suite|cargo test --locked (139 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3 and 4 done|5 (destination policy and DNS) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1414,8 +1414,9 @@ From knowledge of the libraries, not confirmed against the pinned versions. Each
 by a test at the start of the phase that depends on it:
 
 - `http::uri::Authority::host()` returns an IPv6 literal with its brackets (Phase 6, `P5`).
-- hyper's `http1::Builder::header_read_timeout` has no effect until `.timer(...)` is given a
-  timer such as `hyper_util::rt::TokioTimer` (Phases 3 and 6, `S6`).
+- Confirmed on 2026-12-30 against hyper 1.11.1: `header_read_timeout` needs
+  `hyper_util::rt::TokioTimer`. A client that sent half a request line was disconnected after
+  `limits.admin_header_timeout_secs`. Phase 6 still confirms the same for the proxy listener.
 - reqwest's `dns_resolver` hook is not called for a URL whose host is an IP literal, and
   `Response::chunk()` is available without an extra feature (Phases 2 and 5).
 - A TCP socket connected to an address of the local machine reports the same IP as its local
@@ -1574,21 +1575,24 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 2. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 3. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/web/assets/index.html` | 411 |
+| `src/state.rs` | 462 |
+| `src/web/assets/index.html` | 425 |
+| `src/config/validate.rs` | 410 |
 | `src/web/assets/style.css` | 408 |
 | `history/auth-plan.md` | 375 |
-| `src/config/validate.rs` | 372 |
 | `src/web/assets/app.js` | 373 |
+| `src/auth/mod.rs` | 368 |
 | `src/store/fs.rs` | 357 |
 | `src/web/tests/config.rs` | 348 |
 | `src/dns.rs` | 338 |
 | `src/web/tests/contract.rs` | 324 |
+| `src/auth/lockout.rs` | 303 |
 | `src/filter.rs` | 302 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
@@ -1666,6 +1670,8 @@ Not decisions. Each is a limit of standing between the browser and the network.
 | Node in CI | Building the library and testing the runtime need Node, a second toolchain beside Rust. The binary itself needs none. |
 | event log | A blocked event keeps the full URL, query string included, in memory and shows it in the interface. The log is bounded and behind the admin gate. |
 | session lookup | The session token is looked up in a hash map, not compared in constant time. It is 256 random bits. |
+| live credentials | `AuthState::credentials()` re-reads the store at most once a second, so a password set from the command line can take up to a second to be accepted. In-process API writers swap immediately. A command-line write and an API write at the same moment are last-write-wins at the file. |
+| admin Host check | `/api/*` accepts an IP literal, `localhost`, `admin.tls_hostname` and `admin.allowed_hosts`. A browser that opens the interface as `http://nas.local:8081` needs that name in `admin.allowed_hosts`. |
 | edited DNS answers | An HTTPS or SVCB answer with `h3` removed no longer matches its DNSSEC signature. A client that validates signatures itself rejects it; `dns.strip_http3_hints` turns the edit off. |
 | `unverified` | Every item under "From knowledge of the libraries" in **Third-party behaviour**. Each is confirmed in the phase that first depends on it. Phase 0 measured the test, `rustfmt` and `clippy` baseline. |
 
@@ -1683,7 +1689,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0, 1, 2 and 4 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0, 1, 2, 3 and 4 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1691,6 +1697,7 @@ section as it was worked and its progress log.
 | 0 | scaffolding, CI gates, contract docs, file splits | `history/phase-00-scaffolding.md` |
 | 1 | clock, config module, Store seam | `history/phase-01-core-seams.md` |
 | 2 | shared state, host matching, stats, lists | `history/phase-02-state-and-lists.md` |
+| 3 | credentials, lockout, admin listener | `history/phase-03-admin-hardening.md` |
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
@@ -1705,38 +1712,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 3 fixes credential handling and hardens the admin listener. It builds on the store
-revision and clock of Phase 1. The design is in **Password attempts** under **Architecture**
-and **Security, authentication, and boundaries** under **Implementation notes**. It touches
-`src/auth/` and `src/web/`.
-
-### Phase 3: credentials, lockout, and the admin listener `[ ]`
-
-Files: new `src/auth/verify.rs`, `src/web/headers.rs`, `src/web/tests/hardening.rs`; changed
-`src/auth/mod.rs`, `src/auth/cli.rs`, `src/auth/session.rs`, `src/auth/lockout.rs`,
-`src/web/auth_api.rs`, `src/web/guard.rs`, `src/web/serve.rs`, `src/web/mod.rs`,
-`src/config/mod.rs`, `src/config/limits.rs`, `src/config/validate.rs`,
-`src/web/assets/index.html`, `docs/api.md`, `docs/deploy.md`, `README.md`.
-
-Reuse: `hash_password`, `verify_password`, `new_api_token`, `Credentials::accepts_token`;
-`lockout::Tracker` and `session::Store` (extended, not replaced); `guard::locked_out` and
-`guard::invalid_credentials`; `Store::credentials_revision`; the accept loop in
-`src/web/serve.rs`. New config keys are the Phase 3 rows of **Configuration**. No new
-dependency or route.
-
-1. `[ ]` `P1`: `AuthState::credentials()` re-reads from the store when `credentials_revision` has changed, checking at most once a second by the clock. `AuthState::update(change)` does reload, mutate, save, swap under one mutex, and every writer uses it.
-2. `[ ]` `D4`: `auth::set_password(store, password)` and `auth::issue_token(store)` hold the length rule, hashing and saving once; `auth::cli` and the handlers call them. `src/auth/verify.rs` holds `AuthState::attempt_password` as designed; `login` and `change_password` call it.
-3. `[ ]` `S4`: `Tracker::begin` counts in-flight attempts with failures; the verification semaphore answers `503` with `Retry-After` when no permit is free in time; passwords over `MAX_PASSWORD_BYTES` are refused before hashing; `DefaultBodyLimit` of `AUTH_BODY_LIMIT` on the auth routes; the tracker holds at most `limits.lockout_max_tracked` keys, sweeping expired ones and then evicting the oldest; IPv6 addresses are keyed by /64.
-4. `[ ]` `S3`: `auth_state` reports `authenticated` from the cookie only.
-5. `[ ]` `S7`: `session::cookie_values` yields every `bloxy_session` value and the gate accepts the first that is a live session. `src/web/headers.rs` adds the response headers listed under **Implementation notes** to every response.
-6. `[ ]` `S8`: the same middleware refuses `/api/*` requests whose `Host` is not an IP literal, `localhost`, `admin.tls_hostname` or an entry of `admin.allowed_hosts`, with `403`. Add the `admin.allowed_hosts` field to the Admin tab.
-7. `[ ]` `S6` (admin): `serve_on(listener, state, app)`; a semaphore of `limits.admin_max_connections` taken before `accept`; a timeout around the TLS handshake; `http1::Builder::timer(TokioTimer::new())` with `header_read_timeout`. First a test that a client which sends half a request line is disconnected after the timeout, to confirm the timer behaviour.
-8. `[ ]` Tests: a password stored through `auth::set_password` on the same store after the state was built lets `login` succeed without a restart, and a token issued afterwards from the API leaves that password in place; 20 concurrent wrong logins run at most `lockout_failures` verifications (test counter) and the rest are `429`; a full semaphore gives `503`; an oversized password is refused without a verification; two addresses in one IPv6 /64 share a bucket; the tracker never exceeds its cap; `auth/state` with a valid bearer token says `authenticated: false`; a dead cookie followed by a live one is accepted; the headers are present on `/` and on an API route; `Host: evil.example` is `403` and `Host: 127.0.0.1:8081` is not.
-9. `[ ]` Documentation: `docs/api.md` (the `503`, the Host rule, the body limits), `docs/deploy.md` (new keys), `README.md` (a password set while bloxy runs takes effect at once; `admin.allowed_hosts`); update **Gaps** here.
-10. `[ ]` Check by hand: start with no password and open the interface (locked page); run `bloxy --set-admin-password` in a second terminal; reload and sign in without restarting. Generate a token in the interface, then confirm `admin-auth.json` still has `password_hash`. Run 20 parallel `curl` logins with a wrong password and count five `401` and fifteen `429`. `curl -H 'Host: evil.example' http://127.0.0.1:8081/api/status` gives `403`. `curl -I http://127.0.0.1:8081/` shows the policy header.
-11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-03-admin-hardening.md` and add one row to the table under **Phases**.
-12. `[ ]` Commit: `admin: live credentials, race-free lockout, bounded hashing, headers, Host check`.
 
 Phase 5 adds the destination policy and makes the DNS server strict. It builds on
 `Config::validate` and the limits of Phase 1. The design is in **Destination policy** under

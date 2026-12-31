@@ -61,7 +61,8 @@ server, then reload the page and sign in:
 It prompts twice without echo; when stdin is not a terminal it reads one line
 instead, so `echo "$PW" | bloxy --set-admin-password` works in scripts. The
 minimum is 8 characters. Only an Argon2id hash is stored, in
-`data/admin-auth.json`. Signing in sets an `HttpOnly`, `SameSite=Strict`
+`data/admin-auth.json`. A password set while bloxy is running takes effect
+without a restart. Signing in sets an `HttpOnly`, `SameSite=Strict`
 session cookie. Sessions live in memory, expire after 24 hours idle, and do not
 survive a restart. Five failed attempts from one address within 15 minutes lock
 that address out until the window passes. The **Admin** tab has Sign out and a
@@ -103,6 +104,10 @@ Two settings on the **Admin** tab control the listener itself, and are also in
   (see [Trusting the CA](#trusting-the-ca)); `curl` needs
   `--cacert data/ca/bloxy-ca.crt`. The session cookie gains `Secure`. Changing
   either setting needs a restart.
+- `allowed_hosts` (default `[]`). Extra names accepted in the `Host` header
+  on `/api/*`. IP addresses and `localhost` are always accepted. A request
+  whose `Host` is anything else is refused, which stops a web page from
+  reaching the API by rebinding its own name to this machine.
 
 ## Trusting the CA
 

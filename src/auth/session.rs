@@ -99,18 +99,32 @@ impl Store {
     }
 }
 
-/// The session token from a `Cookie` header, if the client sent one.
-pub fn cookie_value(headers: &HeaderMap) -> Option<&str> {
-    let header = headers.get(header::COOKIE)?.to_str().ok()?;
+/// Every `bloxy_session` value in the `Cookie` header, in the order sent.
+pub fn cookie_values(headers: &HeaderMap) -> Vec<&str> {
+    let Some(header) = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
     for pair in header.split(';') {
         let Some((name, value)) = pair.split_once('=') else {
             continue;
         };
         if name.trim() == COOKIE_NAME {
-            return Some(value.trim());
+            values.push(value.trim());
         }
     }
-    None
+    values
+}
+
+/// The first `bloxy_session` that `sessions` still considers live.
+pub fn live_session(sessions: &Store, headers: &HeaderMap) -> Option<String> {
+    cookie_values(headers)
+        .into_iter()
+        .find(|token| sessions.touch(token))
+        .map(str::to_owned)
 }
 
 pub fn set_cookie(token: &str, secure: bool) -> HeaderValue {
@@ -189,24 +203,30 @@ mod tests {
     }
 
     #[test]
-    fn cookie_value_finds_the_session_among_other_cookies() {
+    fn cookie_values_finds_every_session_among_other_cookies() {
         let mut headers = HeaderMap::new();
-        assert!(cookie_value(&headers).is_none());
+        assert!(cookie_values(&headers).is_empty());
 
         headers.insert(
             header::COOKIE,
             "theme=dark; bloxy_session=abc".parse().unwrap(),
         );
-        assert_eq!(cookie_value(&headers), Some("abc"));
+        assert_eq!(cookie_values(&headers), vec!["abc"]);
 
         headers.insert(
             header::COOKIE,
             "  bloxy_session=abc  ; other=1".parse().unwrap(),
         );
-        assert_eq!(cookie_value(&headers), Some("abc"));
+        assert_eq!(cookie_values(&headers), vec!["abc"]);
+
+        headers.insert(
+            header::COOKIE,
+            "bloxy_session=dead; bloxy_session=live".parse().unwrap(),
+        );
+        assert_eq!(cookie_values(&headers), vec!["dead", "live"]);
 
         headers.insert(header::COOKIE, "theme=dark".parse().unwrap());
-        assert!(cookie_value(&headers).is_none());
+        assert!(cookie_values(&headers).is_empty());
     }
 
     #[test]

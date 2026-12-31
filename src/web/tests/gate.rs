@@ -8,8 +8,8 @@ use crate::web::testkit::{get, post_json, router_with, text, with_header, PASSWO
 async fn session_and_bearer_token_pass_the_gate() {
     let mut api_token = String::new();
     let (_store, app) = router_with(|store| {
-        crate::auth::cli::store_password(store, PASSWORD).unwrap();
-        api_token = crate::auth::cli::store_new_token(store).unwrap();
+        crate::auth::set_password(store, PASSWORD).unwrap();
+        api_token = crate::auth::issue_token(store).unwrap();
     });
 
     let page = app.clone().oneshot(get("/")).await.unwrap();
@@ -166,7 +166,7 @@ async fn login_without_a_password_is_forbidden() {
 #[tokio::test]
 async fn tls_enabled_marks_the_session_cookie_secure() {
     let (_store, app) = router_with(|store| {
-        crate::auth::cli::store_password(store, PASSWORD).unwrap();
+        crate::auth::set_password(store, PASSWORD).unwrap();
         let mut config = Config::default();
         config.admin.tls_enabled = true;
         crate::store::Store::save_config(store, &config).unwrap();

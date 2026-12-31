@@ -6,6 +6,7 @@ mod assets;
 mod auth_api;
 mod extract;
 mod guard;
+mod headers;
 mod serve;
 
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::Router;
 
-use crate::config::API_BODY_LIMIT;
+use crate::config::{API_BODY_LIMIT, AUTH_BODY_LIMIT};
 use crate::error::Error;
 use crate::state::AppState;
 
@@ -63,7 +64,8 @@ fn router(state: Arc<AppState>) -> Router {
             "/api/v1/auth/token",
             post(auth_api::create_token).delete(auth_api::revoke_token),
         )
-        .route_layer(middleware::from_fn(guard::require_session));
+        .route_layer(middleware::from_fn(guard::require_session))
+        .layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT));
 
     let protected = Router::new()
         .route("/api/v1/status", get(api::status))
@@ -78,15 +80,23 @@ fn router(state: Arc<AppState>) -> Router {
             guard::require_auth,
         ));
 
+    let public_auth = Router::new()
+        .route("/api/v1/auth/state", get(auth_api::auth_state))
+        .route("/api/v1/auth/login", post(auth_api::login))
+        .layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT));
+
     assets::routes()
         .route("/ca.crt", get(ca_certificate))
         .route("/api/v1/healthz", get(api::healthz))
-        .route("/api/v1/auth/state", get(auth_api::auth_state))
-        .route("/api/v1/auth/login", post(auth_api::login))
+        .merge(public_auth)
         .merge(protected)
         .fallback(api_fallback)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(API_BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            headers::apply,
+        ))
         .with_state(state)
 }
 

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::store::Store;
 
-use super::{hash_password, new_api_token, MIN_PASSWORD_CHARS};
+use super::{issue_token, set_password as store_password};
 
 #[cfg(test)]
 use super::{token_matches, verify_password};
@@ -20,30 +20,12 @@ pub fn set_password(store: &dyn Store) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn store_password(store: &dyn Store, password: &str) -> Result<()> {
-    if password.chars().count() < MIN_PASSWORD_CHARS {
-        anyhow::bail!("password must be at least {MIN_PASSWORD_CHARS} characters");
-    }
-    let mut credentials = store.load_credentials()?;
-    credentials.password_hash = Some(hash_password(password)?);
-    store.save_credentials(&credentials)?;
-    Ok(())
-}
-
 /// Prints a fresh token on stdout. The previous token stops working.
 pub fn new_token(store: &dyn Store) -> Result<()> {
-    let token = store_new_token(store)?;
+    let token = issue_token(store)?;
     println!("{token}");
     eprintln!("this token will not be shown again");
     Ok(())
-}
-
-pub(crate) fn store_new_token(store: &dyn Store) -> Result<String> {
-    let (token, hash) = new_api_token();
-    let mut credentials = store.load_credentials()?;
-    credentials.api_token_hash = Some(hash);
-    store.save_credentials(&credentials)?;
-    Ok(token)
 }
 
 fn read_new_password() -> Result<String> {
@@ -70,14 +52,15 @@ fn read_new_password() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::{issue_token, set_password};
     use crate::store::{MemStore, Store};
 
     #[test]
     fn storing_a_password_keeps_the_existing_token() {
         let store = MemStore::new();
-        let token = store_new_token(&store).unwrap();
+        let token = issue_token(&store).unwrap();
 
-        store_password(&store, "long-enough").unwrap();
+        set_password(&store, "long-enough").unwrap();
 
         let loaded = store.load_credentials().unwrap();
         assert!(verify_password(
@@ -93,7 +76,7 @@ mod tests {
     #[test]
     fn a_short_password_is_rejected() {
         let store = MemStore::new();
-        let error = store_password(&store, "short").unwrap_err();
+        let error = set_password(&store, "short").unwrap_err();
         assert!(error.to_string().contains("at least 8"));
         assert!(store.load_credentials().unwrap().password_hash.is_none());
     }
@@ -101,8 +84,8 @@ mod tests {
     #[test]
     fn a_new_token_replaces_the_previous_one() {
         let store = MemStore::new();
-        let first = store_new_token(&store).unwrap();
-        let second = store_new_token(&store).unwrap();
+        let first = issue_token(&store).unwrap();
+        let second = issue_token(&store).unwrap();
 
         let loaded = store.load_credentials().unwrap();
         let hash = loaded.api_token_hash.unwrap();

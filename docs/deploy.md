@@ -45,6 +45,7 @@ binary rejects that key, so a downgrade needs the `limits` object removed.
 | `admin.auth_required` | `true` | field-level default so an existing `admin` object does not turn auth off |
 | `admin.tls_enabled` | `false` | restart to apply |
 | `admin.tls_hostname` | unset | certificate name; unset means the listen IP |
+| `admin.allowed_hosts` | `[]` | extra names accepted in `Host` on `/api/*`; each entry must normalise as a host name |
 
 Startup refuses a config that fails validation, except invalid domain and
 bypass entries, which are logged and ignored. The API rejects those entries.
@@ -68,6 +69,10 @@ untouched. Missing keys keep the defaults.
 | `limits.login_failure_delay_ms` | `500` | 0–10000 | wait before a `401 auth.invalid` |
 | `limits.lockout_failures` | `5` | 1–100 | lockout threshold |
 | `limits.lockout_window_secs` | `900` | 1–86400 | lockout window |
+| `limits.lockout_max_tracked` | `4096` | 1–100000 | client keys the lockout remembers |
+| `limits.max_password_verifications` | `4` | 1–32 | Argon2 checks running at once |
+| `limits.admin_max_connections` | `64` | 1–4096 | admin listener connection ceiling |
+| `limits.admin_header_timeout_secs` | `10` | 1–120 | admin request-head and TLS handshake timeout |
 | `limits.max_buffered_body_bytes` | `16777216` | 65536–268435456 | largest response body the rewriter buffers |
 | `limits.cert_cache_hosts` | `4096` | 1–100000 | minted-certificate cache |
 | `limits.cert_cache_ttl_secs` | `86400` | 60–604800 | minted-certificate cache lifetime |
@@ -82,8 +87,11 @@ These are compile-time constants, not `config.json` keys.
 | leaf / CA validity | `365` / `3650` days | `src/config/limits.rs` |
 | leaf backdate | `24h` | `src/config/limits.rs` |
 | minimum password length | `8` | `src/config/limits.rs` |
+| maximum password length | `1024` bytes | `src/config/limits.rs` |
 | cookie name | `bloxy_session` | `src/config/limits.rs` |
 | DNS UDP buffer | `4096` | `src/config/limits.rs` |
 | default event query limit | `200` | `src/config/limits.rs` |
 | event target / reason max | `512` / `256` | `src/config/limits.rs` |
 | API body limit | `2 MiB` | `src/config/limits.rs` |
+| auth body limit | `16 KiB` | `src/config/limits.rs` |
+| password permit wait | `250` ms | `src/config/limits.rs` |

@@ -11,8 +11,8 @@ const REPLACEMENT: &str = "replacement-password";
 async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let mut api_token = String::new();
     let (store, app) = router_with(|store| {
-        crate::auth::cli::store_password(store, PASSWORD).unwrap();
-        api_token = crate::auth::cli::store_new_token(store).unwrap();
+        crate::auth::set_password(store, PASSWORD).unwrap();
+        api_token = crate::auth::issue_token(store).unwrap();
     });
 
     let page = text(app.clone().oneshot(get("/")).await.unwrap()).await;

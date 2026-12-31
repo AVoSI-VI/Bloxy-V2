@@ -59,6 +59,11 @@ impl Config {
                 bail!("admin.tls_hostname must be an IP address or a valid host name");
             }
         }
+        for (index, host) in self.admin.allowed_hosts.iter().enumerate() {
+            if domains::normalise(host).is_none() {
+                bail!("admin.allowed_hosts[{index}] is not a valid host name");
+            }
+        }
 
         self.limits.validate()?;
         Ok(())
@@ -129,6 +134,30 @@ impl LimitsConfig {
             self.lockout_window_secs,
             LOCKOUT_WINDOW_SECS_MIN,
             LOCKOUT_WINDOW_SECS_MAX,
+        )?;
+        bound_usize(
+            "limits.lockout_max_tracked",
+            self.lockout_max_tracked,
+            LOCKOUT_MAX_TRACKED_MIN,
+            LOCKOUT_MAX_TRACKED_MAX,
+        )?;
+        bound_usize(
+            "limits.max_password_verifications",
+            self.max_password_verifications,
+            MAX_PASSWORD_VERIFICATIONS_MIN,
+            MAX_PASSWORD_VERIFICATIONS_MAX,
+        )?;
+        bound_usize(
+            "limits.admin_max_connections",
+            self.admin_max_connections,
+            ADMIN_MAX_CONNECTIONS_MIN,
+            ADMIN_MAX_CONNECTIONS_MAX,
+        )?;
+        bound_u64(
+            "limits.admin_header_timeout_secs",
+            self.admin_header_timeout_secs,
+            ADMIN_HEADER_TIMEOUT_SECS_MIN,
+            ADMIN_HEADER_TIMEOUT_SECS_MAX,
         )?;
         bound_usize(
             "limits.max_buffered_body_bytes",
@@ -322,6 +351,15 @@ mod tests {
         let mut config = Config::default();
         config.proxy.mitm_bypass = vec![".pinned.test".into()];
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn allowed_hosts_must_normalise() {
+        let mut config = Config::default();
+        config.admin.allowed_hosts = vec!["admin.example".into()];
+        config.validate().unwrap();
+        config.admin.allowed_hosts = vec!["not a host".into()];
+        assert!(message(&config).contains("admin.allowed_hosts"));
     }
 
     #[test]

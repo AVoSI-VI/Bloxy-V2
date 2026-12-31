@@ -379,6 +379,20 @@
             Takes effect after a restart.
           </p>
         </div>
+        <div class="field">
+          <label for="allowed-hosts">Allowed Host names</label>
+          <textarea
+            id="allowed-hosts"
+            data-config="admin.allowed_hosts"
+            rows="3"
+            spellcheck="false"
+            placeholder="admin.example"
+          ></textarea>
+          <p class="hint">
+            Extra names accepted in the Host header on the admin API, one per
+            line. IP addresses and localhost are always accepted.
+          </p>
+        </div>
       </section>
     </main>
 

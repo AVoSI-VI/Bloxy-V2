@@ -9,13 +9,13 @@ use serde::{Deserialize, Serialize};
 
 /// Same minimum the password-change API enforces.
 pub const MIN_PASSWORD_CHARS: usize = 8;
-/// Longest password accepted, in bytes. Enforced from Phase 3.
-#[allow(dead_code)] // Phase 3 refuses passwords longer than this before hashing.
+/// Longest password accepted, in bytes.
 pub const MAX_PASSWORD_BYTES: usize = 1024;
 
-/// Largest admin JSON body accepted on auth routes. Enforced from Phase 3.
-#[allow(dead_code)] // Phase 3 sets this as the auth-route body limit.
+/// Largest admin JSON body accepted on auth routes.
 pub const AUTH_BODY_LIMIT: usize = 16 * 1024;
+/// How long a password check waits for a verification permit.
+pub const ATTEMPT_PERMIT_WAIT_MS: u64 = 250;
 /// Largest admin JSON body accepted on non-auth routes.
 pub const API_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -47,6 +47,10 @@ pub const DEFAULT_MAX_SESSIONS: usize = 64;
 pub const DEFAULT_LOGIN_FAILURE_DELAY_MS: u64 = 500;
 pub const DEFAULT_LOCKOUT_FAILURES: u32 = 5;
 pub const DEFAULT_LOCKOUT_WINDOW_SECS: u64 = 15 * 60;
+pub const DEFAULT_LOCKOUT_MAX_TRACKED: usize = 4096;
+pub const DEFAULT_MAX_PASSWORD_VERIFICATIONS: usize = 4;
+pub const DEFAULT_ADMIN_MAX_CONNECTIONS: usize = 64;
+pub const DEFAULT_ADMIN_HEADER_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_MAX_BUFFERED_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_CERT_CACHE_HOSTS: u64 = 4096;
 pub const DEFAULT_CERT_CACHE_TTL_SECS: u64 = 60 * 60 * 24;
@@ -69,6 +73,14 @@ pub const LOCKOUT_FAILURES_MIN: u32 = 1;
 pub const LOCKOUT_FAILURES_MAX: u32 = 100;
 pub const LOCKOUT_WINDOW_SECS_MIN: u64 = 1;
 pub const LOCKOUT_WINDOW_SECS_MAX: u64 = 24 * 60 * 60;
+pub const LOCKOUT_MAX_TRACKED_MIN: usize = 1;
+pub const LOCKOUT_MAX_TRACKED_MAX: usize = 100_000;
+pub const MAX_PASSWORD_VERIFICATIONS_MIN: usize = 1;
+pub const MAX_PASSWORD_VERIFICATIONS_MAX: usize = 32;
+pub const ADMIN_MAX_CONNECTIONS_MIN: usize = 1;
+pub const ADMIN_MAX_CONNECTIONS_MAX: usize = 4096;
+pub const ADMIN_HEADER_TIMEOUT_SECS_MIN: u64 = 1;
+pub const ADMIN_HEADER_TIMEOUT_SECS_MAX: u64 = 120;
 pub const MAX_BUFFERED_BODY_BYTES_MIN: usize = 64 * 1024;
 pub const MAX_BUFFERED_BODY_BYTES_MAX: usize = 256 * 1024 * 1024;
 pub const CERT_CACHE_HOSTS_MIN: u64 = 1;
@@ -100,6 +112,14 @@ pub struct LimitsConfig {
     pub lockout_failures: u32,
     #[serde(default = "default_lockout_window_secs")]
     pub lockout_window_secs: u64,
+    #[serde(default = "default_lockout_max_tracked")]
+    pub lockout_max_tracked: usize,
+    #[serde(default = "default_max_password_verifications")]
+    pub max_password_verifications: usize,
+    #[serde(default = "default_admin_max_connections")]
+    pub admin_max_connections: usize,
+    #[serde(default = "default_admin_header_timeout_secs")]
+    pub admin_header_timeout_secs: u64,
     #[serde(default = "default_max_buffered_body_bytes")]
     pub max_buffered_body_bytes: usize,
     #[serde(default = "default_cert_cache_hosts")]
@@ -120,6 +140,10 @@ impl Default for LimitsConfig {
             login_failure_delay_ms: DEFAULT_LOGIN_FAILURE_DELAY_MS,
             lockout_failures: DEFAULT_LOCKOUT_FAILURES,
             lockout_window_secs: DEFAULT_LOCKOUT_WINDOW_SECS,
+            lockout_max_tracked: DEFAULT_LOCKOUT_MAX_TRACKED,
+            max_password_verifications: DEFAULT_MAX_PASSWORD_VERIFICATIONS,
+            admin_max_connections: DEFAULT_ADMIN_MAX_CONNECTIONS,
+            admin_header_timeout_secs: DEFAULT_ADMIN_HEADER_TIMEOUT_SECS,
             max_buffered_body_bytes: DEFAULT_MAX_BUFFERED_BODY_BYTES,
             cert_cache_hosts: DEFAULT_CERT_CACHE_HOSTS,
             cert_cache_ttl_secs: DEFAULT_CERT_CACHE_TTL_SECS,
@@ -142,6 +166,10 @@ impl LimitsConfig {
 
     pub fn lockout_window(&self) -> Duration {
         Duration::from_secs(self.lockout_window_secs)
+    }
+
+    pub fn admin_header_timeout(&self) -> Duration {
+        Duration::from_secs(self.admin_header_timeout_secs)
     }
 
     pub fn cert_cache_ttl(&self) -> Duration {
@@ -175,6 +203,18 @@ fn default_lockout_failures() -> u32 {
 }
 fn default_lockout_window_secs() -> u64 {
     DEFAULT_LOCKOUT_WINDOW_SECS
+}
+fn default_lockout_max_tracked() -> usize {
+    DEFAULT_LOCKOUT_MAX_TRACKED
+}
+fn default_max_password_verifications() -> usize {
+    DEFAULT_MAX_PASSWORD_VERIFICATIONS
+}
+fn default_admin_max_connections() -> usize {
+    DEFAULT_ADMIN_MAX_CONNECTIONS
+}
+fn default_admin_header_timeout_secs() -> u64 {
+    DEFAULT_ADMIN_HEADER_TIMEOUT_SECS
 }
 fn default_max_buffered_body_bytes() -> usize {
     DEFAULT_MAX_BUFFERED_BODY_BYTES

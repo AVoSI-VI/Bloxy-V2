@@ -35,8 +35,8 @@ fn authed() -> (
 ) {
     let mut token = String::new();
     let (store, state, app) = router_with_state(|store| {
-        crate::auth::cli::store_password(store, PASSWORD).unwrap();
-        token = crate::auth::cli::store_new_token(store).unwrap();
+        crate::auth::set_password(store, PASSWORD).unwrap();
+        token = crate::auth::issue_token(store).unwrap();
         let mut config = Config::default();
         disable_lists(&mut config);
         store.save_config(&config).unwrap();
@@ -243,8 +243,8 @@ async fn refresh_error_survives_a_later_config_save() {
         let url = url.clone();
         let mut token = String::new();
         let (store, state, app) = router_with_state(|store| {
-            crate::auth::cli::store_password(store, PASSWORD).unwrap();
-            token = crate::auth::cli::store_new_token(store).unwrap();
+            crate::auth::set_password(store, PASSWORD).unwrap();
+            token = crate::auth::issue_token(store).unwrap();
             let mut config = Config::default();
             disable_lists(&mut config);
             config.dns.blocklists = vec![ListSource {

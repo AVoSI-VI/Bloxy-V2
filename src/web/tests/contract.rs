@@ -14,8 +14,8 @@ async fn json(response: axum::response::Response) -> serde_json::Value {
 fn authed_router() -> (std::sync::Arc<crate::store::MemStore>, axum::Router, String) {
     let mut token = String::new();
     let (store, app) = router_with(|store| {
-        crate::auth::cli::store_password(store, PASSWORD).unwrap();
-        token = crate::auth::cli::store_new_token(store).unwrap();
+        crate::auth::set_password(store, PASSWORD).unwrap();
+        token = crate::auth::issue_token(store).unwrap();
         let mut config = Config::default();
         for list in config
             .dns

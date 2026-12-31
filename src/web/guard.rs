@@ -32,25 +32,23 @@ pub async fn require_auth(
         return next.run(request).await;
     }
 
-    if let Some(token) = session::cookie_value(request.headers()) {
-        if state.auth.sessions.touch(token) {
-            request.extensions_mut().insert(Identity::Session);
-            return next.run(request).await;
-        }
+    if session::live_session(&state.auth.sessions, request.headers()).is_some() {
+        request.extensions_mut().insert(Identity::Session);
+        return next.run(request).await;
     }
 
     if let Some(token) = bearer_token(request.headers()) {
         let ip = addr.ip();
-        if let Err(retry_after) = state.auth.lockout.check(ip) {
+        if let Err(retry_after) = state.auth.lockout.begin(ip) {
             tracing::warn!(%ip, "admin API token check locked out");
             return locked_out(retry_after);
         }
         if state.auth.credentials().accepts_token(token) {
-            state.auth.lockout.clear(ip);
+            state.auth.lockout.finish_success(ip);
             request.extensions_mut().insert(Identity::Token);
             return next.run(request).await;
         }
-        state.auth.lockout.record_failure(ip);
+        state.auth.lockout.finish_failure(ip);
         tracing::warn!(%ip, "rejected admin API token");
         return invalid_credentials(state.auth.login_failure_delay).await;
     }

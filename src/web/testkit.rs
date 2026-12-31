@@ -29,22 +29,29 @@ pub fn router_with_state(
 }
 
 pub fn with_peer(request: Request<Body>) -> Request<Body> {
-    let mut request = request;
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 40000))));
+    with_peer_ip(request, SocketAddr::from(([192, 0, 2, 10], 40000)))
+}
+
+pub fn with_peer_ip(mut request: Request<Body>, addr: SocketAddr) -> Request<Body> {
+    request.extensions_mut().insert(ConnectInfo(addr));
     request
 }
 
+fn with_host(builder: axum::http::request::Builder) -> axum::http::request::Builder {
+    builder.header(header::HOST, "127.0.0.1")
+}
+
 pub fn get(uri: &str) -> Request<Body> {
-    with_peer(Request::builder().uri(uri).body(Body::empty()).unwrap())
+    with_peer(
+        with_host(Request::builder().uri(uri))
+            .body(Body::empty())
+            .unwrap(),
+    )
 }
 
 pub fn post_json(uri: &str, body: &str) -> Request<Body> {
     with_peer(
-        Request::builder()
-            .method("POST")
-            .uri(uri)
+        with_host(Request::builder().method("POST").uri(uri))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap(),
@@ -53,9 +60,7 @@ pub fn post_json(uri: &str, body: &str) -> Request<Body> {
 
 pub fn put_json(uri: &str, body: &str) -> Request<Body> {
     with_peer(
-        Request::builder()
-            .method("PUT")
-            .uri(uri)
+        with_host(Request::builder().method("PUT").uri(uri))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap(),
@@ -64,9 +69,7 @@ pub fn put_json(uri: &str, body: &str) -> Request<Body> {
 
 pub fn delete(uri: &str) -> Request<Body> {
     with_peer(
-        Request::builder()
-            .method("DELETE")
-            .uri(uri)
+        with_host(Request::builder().method("DELETE").uri(uri))
             .body(Body::empty())
             .unwrap(),
     )

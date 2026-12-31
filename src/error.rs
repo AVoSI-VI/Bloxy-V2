@@ -40,12 +40,16 @@ pub enum Error {
     SessionRequired,
     #[error("no admin password is set")]
     NoPassword,
+    #[error("host not allowed")]
+    HostNotAllowed,
     #[error("not found")]
     NotFound,
     #[error("method not allowed")]
     MethodNotAllowed,
     #[error("too many attempts; try again in {retry_after_secs} seconds")]
     RateLimited { retry_after_secs: u64 },
+    #[error("too many password checks in flight")]
+    AuthBusy,
     #[error("{message}")]
     Internal { message: String },
     #[error("request body is too large")]
@@ -73,17 +77,23 @@ impl Error {
         }
     }
 
+    pub fn auth_busy() -> Self {
+        Self::AuthBusy
+    }
+
     pub fn status(&self) -> StatusCode {
         match self {
             Self::InvalidInput { .. } => StatusCode::BAD_REQUEST,
             Self::AuthRequired | Self::AuthInvalid => StatusCode::UNAUTHORIZED,
-            Self::SessionRequired | Self::NoPassword => StatusCode::FORBIDDEN,
+            Self::SessionRequired | Self::NoPassword | Self::HostNotAllowed => {
+                StatusCode::FORBIDDEN
+            }
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal { .. } => StatusCode::INTERNAL_SERVER_ERROR,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::StoreUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            Self::AuthBusy | Self::StoreUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -94,9 +104,11 @@ impl Error {
             Self::AuthInvalid => "auth.invalid",
             Self::SessionRequired => "auth.session_required",
             Self::NoPassword => "auth.no_password",
+            Self::HostNotAllowed => "host.not_allowed",
             Self::NotFound => "route.not_found",
             Self::MethodNotAllowed => "route.method_not_allowed",
             Self::RateLimited { .. } => "rate.limited",
+            Self::AuthBusy => "auth.busy",
             Self::Internal { .. } => "internal",
             Self::TooLarge => "input.too_large",
             Self::StoreUnavailable { .. } => "store.unavailable",
@@ -138,6 +150,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let retry_after = match &self {
             Self::RateLimited { retry_after_secs } => Some(*retry_after_secs),
+            Self::AuthBusy => Some(1),
             _ => None,
         };
         let mut response = (
@@ -172,9 +185,11 @@ mod tests {
             Error::AuthInvalid,
             Error::SessionRequired,
             Error::NoPassword,
+            Error::HostNotAllowed,
             Error::NotFound,
             Error::MethodNotAllowed,
             Error::rate_limited(Duration::from_secs(1)),
+            Error::AuthBusy,
             Error::internal("x"),
             Error::TooLarge,
             Error::StoreUnavailable {

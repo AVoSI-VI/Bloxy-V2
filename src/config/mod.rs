@@ -162,6 +162,9 @@ pub struct AdminConfig {
     /// Name on that certificate. When unset, the listen address's IP is used.
     #[serde(default)]
     pub tls_hostname: Option<String>,
+    /// Extra names accepted in `Host` on `/api/*`.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
 }
 
 impl Default for AdminConfig {
@@ -171,6 +174,7 @@ impl Default for AdminConfig {
             auth_required: true,
             tls_enabled: false,
             tls_hostname: None,
+            allowed_hosts: Vec::new(),
         }
     }
 }
@@ -226,6 +230,7 @@ mod tests {
         assert!(loaded.admin.auth_required);
         assert!(!loaded.admin.tls_enabled);
         assert!(loaded.admin.tls_hostname.is_none());
+        assert!(loaded.admin.allowed_hosts.is_empty());
         assert_eq!(loaded.limits, LimitsConfig::default());
     }
 
@@ -235,6 +240,7 @@ mod tests {
         assert!(loaded.admin.auth_required);
         assert!(!loaded.admin.tls_enabled);
         assert!(loaded.admin.tls_hostname.is_none());
+        assert!(loaded.admin.allowed_hosts.is_empty());
     }
 
     #[test]
