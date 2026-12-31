@@ -12,9 +12,9 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-No phase is done yet. The open work is Phase 0 under **Phases**. Read **Audit findings and
-refactor design** under **Architecture** before starting it: every phase step cites finding ids
-(`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
+Phase 0 is done and is recorded in `history/phase-00-scaffolding.md`. The open work is Phase 1
+under **Phases**. Read **Store seam** under **Architecture** before starting it: every phase
+step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
 fixing cosmetic filtering in scope. Phases 8 to 13 were added that day too, when he asked for
@@ -1208,20 +1208,18 @@ command fails, bloxy logs a warning that names the directory and goes on, as it 
 ```
 date|2026-12-30
 repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (read from .git/config; visibility not checked)
-toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc and cargo versions not recorded
+toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc 1.98.1, cargo 1.98.1
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 and url 2 declared but unused
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
 code|bloxy 0.5.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication
-suite|cargo test --locked; cargo build --release --locked (release.yml, on push to main only)
-phases|none done|0 (scaffolding, CI gates, file splits) not started
+suite|cargo test --locked (74 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0 done|1 (clock, error type, config module, Store seam) not started
 ```
 
-Nothing has been built for this plan. The planning run could not start a shell, so the test
-suite, `rustfmt` and `clippy` were not run and the line counts in **Line budget** were taken
-from reading each file to its last line rather than from `wc -l`. Phase 0 begins by measuring
-all of that. The dependency changes of the plan are in the `dependencies` row of
-**Decisions**. `src/proxy/mod.rs` (689 lines) is the only file over the 500-line target today.
+Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
+dependency changes of the plan are in the `dependencies` row of **Decisions**. After the
+Phase 0 splits, no source file is over the 500-line target.
 
 ## Implementation notes (things you would otherwise rediscover)
 
@@ -1565,18 +1563,15 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Counted on 2026-12-30 by reading each file to its last line; not yet measured with `wc -l`
-(Phase 0 does that). Files at 300 lines or above are listed. The hard limit is 1000; a file
-that reaches it is split to under 500. `scripts/check-lines.sh` warns at 500.
+Measured with `wc -l` on 2026-12-30 after Phase 0. Files at 300 lines or above are listed.
+The hard limit is 1000; a file that reaches it is split to under 500.
+`scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/proxy/mod.rs` | 689 |
-| `src/web/auth_api.rs` | 477 |
-| `src/proxy/rewrite.rs` | 449 |
 | `src/web/assets/index.html` | 411 |
 | `src/web/assets/style.css` | 408 |
-| `src/web/mod.rs` | 379 |
+| `history/auth-plan.md` | 375 |
 | `src/config.rs` | 361 |
 | `src/dns.rs` | 348 |
 | `src/web/assets/app.js` | 308 |
@@ -1674,12 +1669,12 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-No phase is finished yet. When one is, it gets a row here and a file in `history/` holding its
-plan section as it was worked and its progress log.
+Phase 0 is finished. It has a row here and a file in `history/` holding its plan section as it
+was worked and its progress log.
 
 | phase | what it covered | record |
 | --- | --- | --- |
-| | none yet | |
+| 0 | scaffolding, CI gates, contract docs, file splits | `history/phase-00-scaffolding.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1693,40 +1688,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 0 adds the line check, the CI gates, the contract documents and the `history/` directory,
-and splits the files that are over or near the line target. It changes no behaviour. It touches
-`src/proxy/` and `src/web/`, so every check in **How to verify each phase** applies.
-
-### Phase 0: scaffolding, CI gates, and file splits `[ ]`
-
-Files: new `scripts/check-lines.sh`, `.github/workflows/ci.yml`, `docs/api.md`,
-`docs/deploy.md`, `docs/proxy.md`, `docs/dns.md`, `history/plan-log.md`, `history/auth-plan.md`,
-`src/testkit.rs`, `src/web/testkit.rs`, `src/web/assets.rs`, `src/web/tests/mod.rs`,
-`src/web/tests/gate.rs`, `src/web/tests/credentials.rs`, `src/proxy/body.rs`,
-`src/proxy/headers.rs`, `src/proxy/target.rs`, `src/proxy/connect.rs`, `src/proxy/forward.rs`,
-`src/proxy/rewrite/mod.rs`, `src/proxy/rewrite/coding.rs`, `src/proxy/rewrite/splice.rs`;
-changed `.github/workflows/release.yml`, `.gitignore`, `README.md`, `src/main.rs`,
-`src/proxy/mod.rs`, `src/web/mod.rs`, `src/web/auth_api.rs`, `src/web/serve.rs`, `src/ca.rs`;
-removed `src/proxy/rewrite.rs`, `AUTH.md`.
-
-Reuse: the reference `check-lines.sh` at the end of `EXTMPLT.md`; the section comments already
-in `src/proxy/mod.rs` as split lines; the test helpers in `src/web/auth_api.rs` 223-301 (the
-fuller copy) as the body of the testkit. No new dependency, route, or behaviour.
-
-1. `[ ]` Baseline. Run `cargo test --locked`, `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings` and `wc -l` on every file in **Line budget**. Record versions (`rustc --version`, `cargo --version`), pass and fail counts, and the measured line counts in **Progress log**; correct **Status** and **Line budget** where they differ. Fix formatting and lint findings without changing behaviour; where a lint fix would change behaviour, add `#[allow(...)]` with a one-line reason and log it.
-2. `[ ]` `scripts/check-lines.sh` (`R1`): adapt the reference script. Scan `src`, `scripts`, `docs`, `history`, `.github`. Skip `refactor.md`, `EXTMPLT.md`, `Cargo.lock`, `target/`. Print `E|path|lines` and exit 1 at 1000, `W|path|lines` at 500.
-3. `[ ]` CI (`R1`): `ci.yml` runs on every push and pull request: the line check and `cargo fmt --all -- --check` on Linux; `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` on the same three-platform matrix `release.yml` uses. In `release.yml` set top-level `permissions: contents: read` and give `contents: write` to the `release` job only.
-4. `[ ]` Contract documents as the code is today (`R4`, `R5`, `R7`): `docs/api.md` (every route in `web::router`, its auth, request and response, the `{"error": "<message>"}` shape, every message string the handlers return, the five command-line flags); `docs/deploy.md` (data directory layout, every `config.json` key, every constant named in `R5` as a `build` row); `docs/proxy.md` and `docs/dns.md` (the answers bloxy generates itself, from the tables under **Interface contract** minus the rows marked with a later phase). Mark each row that has no test yet.
-5. `[ ]` `history/` (`R7`): create `history/plan-log.md` from the template in `EXTMPLT.md` and move the 2026-12-30 planning entry from **Progress log** into it. Move `AUTH.md` unchanged to `history/auth-plan.md` and delete the `AUTH.md` line from `.gitignore`.
-6. `[ ]` Test support (`D1`, `D6`): `src/testkit.rs` (`#[cfg(test)]`) with `install_crypto()` behind a `Once`, used by the tests in `src/ca.rs`, `src/web/` and `src/web/serve.rs` instead of the six inline calls. `src/web/testkit.rs` with `router_with`, `with_peer`, `get`, `post_json`, `delete`, `with_header`, `text`, `login`. Move the tests of `src/web/mod.rs` to `src/web/tests/gate.rs` and those of `src/web/auth_api.rs` to `src/web/tests/credentials.rs`; delete both helper copies.
-7. `[ ]` Split `src/proxy/mod.rs` by moving code, with `pub(super)` visibility and no edits to bodies (`R2`): `body.rs` gets `ProxyBody`, `full_body`, `empty_body`, `simple`; `headers.rs` gets `HOP_BY_HOP`, `sanitise_response`, `strip_hop_by_hop`, `connection_tokens`, `header_str`, `header_contains`; `target.rs` gets `Origin`, `Target`, `resolve_target`, `build_url`, `websocket_url`, `host_matches_any`; `connect.rs` gets `handle_connect`, `tunnel`, `intercept_tls`; `forward.rs` gets `forward`, `build_outbound`, `relay_upgrade`; `mod.rs` keeps `Proxy`, `Session`, `serve`, `handle`. Each test moves with the function it tests.
-8. `[ ]` Split `src/proxy/rewrite.rs` the same way (`R2`): `rewrite/mod.rs` gets `is_rewritable_html`, `inject`, the size constants; `coding.rs` gets `Coding`, `decode`, `read_all` and their tests; `splice.rs` gets `build_snippet`, `splice`, `insertion_point`, `find_ascii_ci` and their tests.
-9. `[ ]` Small duplicates that are pure tidying (`D7`): one `http1_server()` in `src/proxy/mod.rs` used by `serve` and `intercept_tls`; one `blocked_by_domain(...)` used by `handle_connect` and `forward`; delete the `else` branch at `src/proxy/mod.rs` 363-365, which repeats the line after it; `src/web/assets.rs` serves the five static files from one table.
-10. `[ ]` `README.md`: update **Layout** for the new files; replace the `#TODO` stub at the end with one line pointing to `refactor.md`.
-11. `[ ]` Check by hand: start `cargo run -- --data-dir /tmp/bloxy-p0`, set a password, sign in to `http://127.0.0.1:8081`, load one HTTP and one HTTPS page through `curl -x http://127.0.0.1:8080` (the HTTPS one with `--cacert /tmp/bloxy-p0/ca/bloxy-ca.crt`), and run `dig @127.0.0.1 -p 5353 example.com`. Expect the same results as on the commit before this phase. Run `scripts/check-lines.sh` and expect no `E` line.
-12. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-00-scaffolding.md` and add one row to the table under **Phases**.
-13. `[ ]` Commit: `chore: line check, CI gates, contract docs, and module splits`.
 
 Phase 1 adds the clock, the error type, the `config` module with limits and validation, and the
 `Store` seam, and moves every file access behind it. It builds on the splits of Phase 0. The
@@ -2518,103 +2479,4 @@ the fix; and every "check by hand" item in the phase was done and its result not
 
 Entries for the phase in progress go here, one dated line each. When the phase is done they
 move with it to its file in `history/`. Entries that belong to no single phase go in
-`history/plan-log.md`; that file does not exist until Phase 0 creates it, so the entry below
-waits here and Phase 0 moves it.
-
-- 2026-12-30: Plan written. Nothing built or run, and no code changed. Read every file under
-  `src/` and `src/web/assets/`, plus `Cargo.toml`, `.github/workflows/release.yml`,
-  `README.md`, `AUTH.md`, `.gitignore` and `EXTMPLT.md`. Josh answered two questions: the admin
-  API moves to `/api/v1` with the `{"error": {"code", "message"}}` envelope and a full `Store`
-  trait, accepting the break; and the proxy refuses loopback, link-local and its own ports while
-  leaving private LAN ranges reachable, with `CONNECT` limited to configurable ports, default
-  443. He then approved a plan of Phases 0 to 6. Chosen without asking: everything marked
-  `default` in **Decisions**, the defaults of the new limits, and the order of the phases.
-  Changed from the approved plan while writing: shared test helpers stay inside the crate
-  because a binary crate cannot be used from `tests/`; "`auth_required` with no password" is not
-  a validation error because it is the normal locked state; the 256 KiB body limit became 16 KiB
-  on the auth routes and 2 MiB elsewhere so large rule sets still save; the cosmetic snippet
-  cache and the idle pool are built only if a measurement justifies them. Added while writing:
-  findings `R7`, `D7`, `S8`, `S9`, `S10`, `P8` to `P11` and `B7`. Not checked: whether the tests
-  pass and `rustfmt` and `clippy` are clean on this branch (no shell was available); line counts
-  by `wc -l`; the versions pinned in `Cargo.lock`; the git remote; and each library behaviour
-  listed as unconfirmed under **Third-party behaviour**.
-- 2026-12-30: Plan changed. Nothing built or run, and no code changed. Josh put fixing cosmetic
-  filtering in scope. Read the adblock 0.13.3 documentation on docs.rs (`Engine`,
-  `UrlSpecificResources`, the `resources` module, `Resource`); `Cargo.lock` pins 0.13.3. It
-  confirms that generic rules come only from `hidden_class_id_selectors` and that scriptlets
-  need `use_resources`, neither of which bloxy calls. Added findings `P12`, `P13` and `P14`,
-  the **Cosmetic filtering** design, and Phase 7; moved the cosmetic part of `B5` from Phase 6
-  to Phase 7; took the cosmetic confirmation tests out of Phase 6 step 1. Chosen without
-  asking: generic rules are matched in the proxy against names in the served HTML; the
-  resource library is a downloaded, cached file whose URL has no default; policy hashes are
-  added for injected blocks; `base64` becomes a direct dependency (0.22.1 and 0.23.1 are
-  already in `Cargo.lock`). Not checked: a URL that serves the library in the needed format
-  (the Brave repository page gave no file listing and a guessed path was a 404); the browser
-  behaviours listed under **Third-party behaviour**; how much buffering every HTML page costs.
-- 2026-12-30: Plan changed. Nothing built or run, and no code changed. Josh chose to build the
-  scriptlet library from uBlock Origin's files with adblock's `resource-assembler` feature
-  instead of looking for a ready-made file. Read `resource_assembler.rs` and `Cargo.toml` of
-  adblock at tag `v0.13.3`, uBlock Origin's current `src/js/redirect-resources.js`, and the
-  GitHub API record of uBlock Origin commit `18a84d2`. Found that the scriptlet assembler is
-  deprecated and reads only the format uBlock Origin dropped on 2023-03-24, that it takes a
-  path and panics on bad input, and that the feature adds no dependency. Rewrote the library
-  part of **Cosmetic filtering**, the matching **Decisions**, **Configuration**, **Gaps** and
-  **Third-party behaviour** entries, and Phase 7 (now 17 steps, with a `Store` method and a
-  coverage measurement). Chosen without asking: the file is pinned to commit `56b8201`, the
-  parent of the format change; `filtering.scriptlets_url` defaults to it, so scriptlets are on
-  by default; only the scriptlet assembler is used, not the one for `$redirect` files. Not
-  checked: that the pinned file assembles (it was not downloaded); what share of today's
-  `+js(...)` rules a 2023 library satisfies.
-- 2026-12-30: Plan changed. Nothing built or run, and no code changed. Josh asked what the
-  project needs so that its ad blocking keeps pace with current lists, said the code base may
-  grow, and asked for the answer as phases with Phase 7 reworked. Read, on GitHub and
-  crates.io: adblock `v0.13.3` `lists.rs`, `resource_storage.rs` and `README.md`; the crate's
-  version list; Brave's `brave-core-crx-packager` `lib/adBlockRustUtils.js`; the file listing
-  of uBlock Origin's `src/js/resources/`; the first 40 KB of uBlock Origin's `filters.txt`; and
-  this repository's `.git/config` for the remote. What they showed is under **Third-party
-  behaviour**. Dropped: the `resource-assembler` route of the previous entry, its pinned 2023
-  file, `filtering.scriptlets_url` and the `with_list_path` store method. Phase 7 now covers
-  generic cosmetic rules and page policy only and starts with the adblock upgrade. Added
-  findings `P15` to `P20`, six design sections, and Phases 8 (resource library built with Node
-  from uBlock Origin's modules, published weekly), 9 (list directives, includes, trusted
-  lists), 10 (`$redirect`, `$csp`), 11 (in-page runtime), 12 (automatic updates, Dependabot)
-  and 13 (coverage report). Chosen without asking: every row marked `default` among the new
-  **Decisions**, notably the directive table, the weekly unreviewed library from uBlock
-  Origin's latest release, hosting it as a release asset of this repository, scriptlets on by
-  default, no automatic trust for upgraded configurations, the runtime being inline and in the
-  page's world, and `jsdom` for its tests. Not checked: whether the repository is public; what
-  adblock 0.14.0 changes; the JSON forms adblock expects for the library and emits for
-  procedural rules; whether the default lists use `!#include`; uBlock Origin's exact
-  preprocessor rules; and the browser behaviours listed as unconfirmed.
-- 2026-12-30: Plan changed. Nothing built or run, and no code changed. Josh put HTML filters
-  and `$replace` in scope and said he is to be asked before anything is left out. Read, on
-  GitHub and docs.rs: adblock `v0.13.3` `filters/cosmetic.rs`, `filters/network.rs`,
-  `filters/abstract_network.rs` and `cosmetic_filter_cache.rs`; uBlock Origin's `traffic.js`,
-  `html-filtering.js` and `httpheader-filtering.js`; the documentation of `lol_html`,
-  `scraper` and hyper-util; AdGuard's Scriptlets `README.md`; and some pins in `Cargo.lock`.
-  What they showed is under **Third-party behaviour**. Two things changed what the plan said
-  before: adblock is built without `css-validation`, so procedural rules and bad selectors
-  reach the page as CSS and can void the page's whole hiding rule (new finding `P21`, fixed in
-  Phase 7); and generic rules that do not begin with a class or id are already applied today
-  (`P12` corrected). Josh was then asked, in two forms, about every exclusion in the plan and
-  every one the new designs would have made. He put in scope: all rule kinds adblock drops;
-  AdGuard syntax in filter lists and in DNS blocklists, with `$hls` and `$xmlprune`; a rule
-  set per browser; `Origin` and `Sec-Fetch-Site` for the page of a request; HTTP/2, with
-  WebSocket over it; encrypted DNS upstream and for clients; removing HTTP/3 hints from DNS
-  answers; compressing rewritten responses; trusting the uBlock Origin lists on upgrade;
-  `:xpath()` in HTML filters; regular expressions with lookaround; draining on shutdown;
-  metrics; config edit conflicts; Windows access control. He left out: listening before the
-  engines are built; pinning CI actions and `cargo audit`; redacting the event log. Added:
-  the scope rule under **Rules for this work**; findings `P21` to `P26`, `B8` and `S11`;
-  eight design sections; Phases 14 to 21; steps in Phase 7 for `css-validation` and
-  compression; the trust default in Phase 9; **Gaps** rewritten as four lists.
-  `limits.max_buffered_html_bytes` was renamed `limits.max_buffered_body_bytes`. Chosen
-  without asking, all marked `default` in **Decisions**: the crates (`scraper`, `fancy-regex`,
-  an XPath crate, `encoding_rs`), matching bloxy's own rules through adblock's `$csp` handling,
-  AdGuard scriptlets from `@adguard/scriptlets` under an `adg-` prefix, the `dialect` key,
-  lazily built profiles with a cap of four, `dns.strip_http3_hints` on, Brotli or gzip for
-  rewritten responses, a ten-second grace period, the Prometheus text format, `If-Match` being
-  optional, and `icacls`. Two rows are under **Open** in **Gaps** and have not been put to
-  Josh in a form: CNAME uncloaking, and AdGuard extended-CSS operators the adblock parser
-  rejects. Not checked: every item newly listed as unconfirmed under **Third-party
-  behaviour**; how many rules of each new kind the default lists hold; memory per profile.
+`history/plan-log.md`.

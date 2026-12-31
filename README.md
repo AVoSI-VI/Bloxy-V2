@@ -207,11 +207,17 @@ src/
     session.rs  in-memory session store, cookie parse and build
     lockout.rs  per-IP login failure tracker
   proxy/
-    mod.rs      listener, CONNECT handling, request filtering
+    mod.rs      listener and session dispatch
+    connect.rs  CONNECT handling and tunnels
+    forward.rs  request filtering and origin forwarding
+    target.rs   request target and host forms
+    headers.rs  hop-by-hop header hygiene
+    body.rs     proxy response bodies
     upstream.rs origin connections and reuse
-    rewrite.rs  cosmetic filter injection
+    rewrite/    cosmetic filter injection
   web/
-    mod.rs      router assembly and static assets
+    mod.rs      router assembly
+    assets.rs   static files
     api.rs      admin JSON API
     auth_api.rs /api/auth/* handlers
     guard.rs    require_auth middleware
@@ -221,6 +227,4 @@ src/
 
 Run the tests with `cargo test`.
 
-#TODO:
-- bug fixes
-- TBD
+The refactor plan lives in [refactor.md](refactor.md).

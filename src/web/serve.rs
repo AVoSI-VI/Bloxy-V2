@@ -139,7 +139,7 @@ mod tests {
     }
 
     fn boot(tls: bool) -> (SocketAddr, Arc<AppState>, Server) {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::testkit::install_crypto();
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().to_path_buf());
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

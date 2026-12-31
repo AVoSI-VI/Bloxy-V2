@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn generates_then_reloads_the_same_ca() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::testkit::install_crypto();
         let dir = tempfile::tempdir().unwrap();
 
         let first = test_ca(dir.path());
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn mints_certificates_for_hosts_and_ip_literals() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::testkit::install_crypto();
         let dir = tempfile::tempdir().unwrap();
         let ca = test_ca(dir.path());
 
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn caches_by_host() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::testkit::install_crypto();
         let dir = tempfile::tempdir().unwrap();
         let ca = test_ca(dir.path());
 

@@ -10,6 +10,8 @@ mod lists;
 mod proxy;
 mod state;
 mod stats;
+#[cfg(test)]
+mod testkit;
 mod web;
 
 use std::path::PathBuf;
