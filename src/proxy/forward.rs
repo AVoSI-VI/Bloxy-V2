@@ -2,17 +2,20 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
-use hyper::header::{HeaderValue, ACCEPT, ACCEPT_ENCODING, REFERER, UPGRADE};
+use hyper::body::{Body, Incoming};
+use hyper::header::{
+    HeaderValue, ACCEPT, ACCEPT_ENCODING, HOST, IF_RANGE, RANGE, REFERER, UPGRADE,
+};
 use hyper::upgrade::OnUpgrade;
-use hyper::{Request, Response, StatusCode, Uri};
+use hyper::{Method, Request, Response, StatusCode, Uri};
 
 use super::body::{empty_body, simple, ProxyBody};
 use super::headers::{header_contains, header_str, sanitise_response, strip_hop_by_hop};
-use super::target::{resolve_target, websocket_url};
+use super::target::{host_header, resolve_target, websocket_url, Target};
+use super::upstream::SendOpts;
 use super::Session;
 use crate::filter::{request_type_for, Decision};
-use crate::stats::Source;
+use crate::net_guard::ConnectFailure;
 
 // ---------------------------------------------------------------- forwarding
 
@@ -22,11 +25,8 @@ pub(super) async fn forward(
 ) -> Response<ProxyBody> {
     let state = session.proxy.state.clone();
 
-    if super::headers::has_via_token(&req, &state.via_token) {
-        return simple(
-            StatusCode::LOOP_DETECTED,
-            "bloxy refused a request that already passed through this instance",
-        );
+    if let Some(response) = super::via_loop(&req, session.as_ref()) {
+        return response;
     }
 
     let Some(target) = resolve_target(&req, session.intercepted.as_ref()) else {
@@ -37,11 +37,7 @@ pub(super) async fn forward(
     };
 
     if state.domains().is_blocked(&target.host) {
-        return super::blocked_by_domain(
-            session.as_ref(),
-            &session.client.ip().to_string(),
-            &target.url,
-        );
+        return super::blocked_by_domain(session.as_ref(), &target.url);
     }
 
     let is_websocket = header_contains(&req, UPGRADE, "websocket");
@@ -52,8 +48,6 @@ pub(super) async fn forward(
         req.uri().path(),
     );
 
-    // Without a Referer the request is treated as first-party, which is the
-    // conservative choice: `$third-party` rules will not fire on it.
     let source_url = header_str(&req, REFERER.as_str()).unwrap_or_else(|| target.url.clone());
 
     let config = state.config();
@@ -71,13 +65,12 @@ pub(super) async fn forward(
             .check(&match_url, &source_url, request_type, req.method().as_str())
         {
             Decision::Block { rule } => {
-                state.stats.record_blocked(
-                    Source::Proxy,
-                    &session.client.ip().to_string(),
+                return super::refuse(
+                    session.as_ref(),
                     &url,
                     &rule,
+                    "blocked by bloxy (filter list)",
                 );
-                return simple(StatusCode::FORBIDDEN, "blocked by bloxy (filter list)");
             }
             Decision::Rewrite { url: rewritten } => {
                 tracing::debug!(from = %url, to = %rewritten, "removeparam rewrote a URL");
@@ -87,11 +80,11 @@ pub(super) async fn forward(
         }
     }
 
-    state.stats.record_allowed(Source::Proxy);
+    state.stats.record_allowed(crate::stats::Source::Proxy);
 
-    // Cosmetic filtering needs a body it can decompress and splice.
     let wants_cosmetics = config.filtering.enabled
         && config.filtering.cosmetic_filtering
+        && req.method() == Method::GET
         && matches!(request_type, "document" | "sub_frame");
 
     let client_upgrade = if is_websocket {
@@ -100,47 +93,84 @@ pub(super) async fn forward(
         None
     };
 
-    let outbound = match build_outbound(req, &url, wants_cosmetics, is_websocket, &state.via_token)
-    {
-        Ok(outbound) => outbound,
+    let method = req.method().clone();
+    let payload = if wants_cosmetics {
+        state.filter().cosmetic_payload(&url)
+    } else {
+        None
+    };
+    let pin_encodings = payload.is_some();
+    let (outbound, bodiless) = match build_outbound(
+        req,
+        &url,
+        &target,
+        pin_encodings,
+        is_websocket,
+        &state.via_token,
+    ) {
+        Ok(built) => built,
         Err(error) => {
             tracing::debug!(%error, "could not build the upstream request");
             return simple(StatusCode::BAD_REQUEST, "malformed request");
         }
     };
 
-    let timeout = config.limits.connect_timeout();
-    let response = match session
-        .upstream
-        .send(
-            target.tls,
-            &target.host,
-            target.port,
-            outbound,
-            &state.proxy_policy(),
-            timeout,
-        )
-        .await
-    {
+    let opts = SendOpts {
+        policy: state.proxy_policy(),
+        connect_timeout: config.limits.connect_timeout(),
+        handshake_timeout: config.limits.proxy_handshake_timeout(),
+        response_timeout: config.limits.proxy_response_timeout(),
+    };
+
+    let retry_parts = bodiless.then(|| outbound.headers().clone());
+    let retry_uri = outbound.uri().clone();
+    let response = match session.upstream.send(&target, outbound, &opts).await {
         Ok(response) => response,
-        Err(crate::net_guard::ConnectFailure::Refused) => {
+        Err(error) if bodiless && matches!(error, ConnectFailure::Failed(_)) => {
+            session.upstream.clear().await;
+            let mut retry = Request::new(super::body::empty_body());
+            *retry.method_mut() = method.clone();
+            *retry.uri_mut() = retry_uri;
+            *retry.headers_mut() = retry_parts.expect("bodiless retry headers");
+            match session.upstream.send(&target, retry, &opts).await {
+                Ok(response) => response,
+                Err(ConnectFailure::Refused) => {
+                    return super::blocked_by_policy(session.as_ref(), &url);
+                }
+                Err(error) => {
+                    tracing::debug!(url = %url, %error, "upstream request failed");
+                    return super::origin_failure(error);
+                }
+            }
+        }
+        Err(ConnectFailure::Refused) => {
             return super::blocked_by_policy(session.as_ref(), &url);
         }
         Err(error) => {
             tracing::debug!(url = %url, %error, "upstream request failed");
-            return simple(StatusCode::BAD_GATEWAY, "bloxy could not reach the origin");
+            return super::origin_failure(error);
         }
     };
 
     if response.status() == StatusCode::SWITCHING_PROTOCOLS {
-        return relay_upgrade(response, client_upgrade);
+        return relay_upgrade(response, client_upgrade, config.limits.proxy_tunnel_idle());
     }
 
     let max_buffered = config.limits.max_buffered_body_bytes;
-    if wants_cosmetics && super::rewrite::is_rewritable_html(&response, max_buffered) {
-        if let Some(payload) = state.filter().cosmetic_payload(&url) {
+    if let Some(payload) = payload {
+        if super::rewrite::may_rewrite(&method, &response, max_buffered) {
+            let permit = session
+                .proxy
+                .rewrites
+                .clone()
+                .acquire_owned()
+                .await
+                .expect("rewrite semaphore closed");
             match super::rewrite::inject(response, &payload, max_buffered).await {
-                Ok(rewritten) => return sanitise_response(rewritten),
+                Ok(rewritten) => {
+                    drop(permit);
+                    return sanitise_response(rewritten);
+                }
                 Err(error) => {
                     tracing::debug!(%error, "cosmetic injection failed");
                     return simple(
@@ -160,11 +190,13 @@ pub(super) async fn forward(
 fn build_outbound(
     req: Request<Incoming>,
     url: &str,
-    wants_cosmetics: bool,
+    target: &Target,
+    pin_encodings: bool,
     is_websocket: bool,
     via_token: &str,
-) -> Result<Request<ProxyBody>> {
+) -> Result<(Request<ProxyBody>, bool)> {
     let (mut parts, body) = req.into_parts();
+    let bodiless = body.is_end_stream();
 
     let parsed: Uri = url.parse().context("re-parsing the target URL")?;
     let path = parsed
@@ -173,27 +205,31 @@ fn build_outbound(
         .unwrap_or_else(|| String::from("/"));
     parts.uri = path.parse().context("building the origin-form URI")?;
 
-    // Upgrade requests need Connection and Upgrade to survive the hop.
     strip_hop_by_hop(&mut parts.headers, is_websocket);
     super::headers::append_via(&mut parts.headers, via_token);
 
-    if wants_cosmetics {
-        // Pin the response to a coding the rewriter can undo, so an origin
-        // cannot pick something exotic and push the page through unfiltered.
+    let host = host_header(&target.host, target.port, target.tls);
+    parts.headers.insert(
+        HOST,
+        HeaderValue::from_str(&host).context("building the Host header")?,
+    );
+
+    if pin_encodings {
+        parts.headers.remove(RANGE);
+        parts.headers.remove(IF_RANGE);
         parts.headers.insert(
             ACCEPT_ENCODING,
             HeaderValue::from_static(super::rewrite::ACCEPTED_ENCODINGS),
         );
     }
 
-    Ok(Request::from_parts(parts, body.boxed()))
+    Ok((Request::from_parts(parts, body.boxed()), bodiless))
 }
 
-/// Wires a 101 response's upgraded stream to the client's, so WebSocket
-/// traffic flows through the tunnel unchanged.
 fn relay_upgrade(
     mut response: Response<Incoming>,
     client_upgrade: Option<OnUpgrade>,
+    idle: std::time::Duration,
 ) -> Response<ProxyBody> {
     let Some(client_upgrade) = client_upgrade else {
         return simple(
@@ -211,9 +247,9 @@ fn relay_upgrade(
     tokio::spawn(async move {
         match tokio::try_join!(client_upgrade, origin_upgrade) {
             Ok((client, origin)) => {
-                let mut client = hyper_util::rt::TokioIo::new(client);
-                let mut origin = hyper_util::rt::TokioIo::new(origin);
-                if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut origin).await {
+                let client = hyper_util::rt::TokioIo::new(client);
+                let origin = hyper_util::rt::TokioIo::new(origin);
+                if let Err(error) = super::connect::copy_idle(client, origin, idle).await {
                     tracing::debug!(%error, "upgraded stream ended");
                 }
             }

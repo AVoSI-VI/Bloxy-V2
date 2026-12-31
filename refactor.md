@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0, 1, 2, 3, 4 and 5 are done and are recorded in `history/`. The open work is Phase 6 under
-**Phases**. Read **HTML rewriter** under **Architecture** before starting
+Phases 0 to 6 are done and are recorded in `history/`. The open work is Phase 7 under
+**Phases**. Read **Cosmetic filtering** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -130,6 +130,8 @@ implementing agent may not.
 | DNS upstream destinations | DNS TCP and UDP upstreams go through `net_guard`. Loopback upstreams stay allowed so a local resolver still works. Unspecified, link-local, multicast, broadcast, and bloxy's own listeners stay refused. | asked 2026-12-30 |
 | CONNECT ports | `CONNECT` is allowed only to ports in `proxy.allowed_connect_ports`, default `[443]`. | asked |
 | CONNECT filtering | A `CONNECT` that is tunnelled without interception is checked against the filter engine as `https://<host>[:port]/` with request type `other`, in addition to the domain blocklist. Only host-wide rules can match it. | request |
+| CONNECT interception ports | Interception applies to every port in `proxy.allowed_connect_ports`, not only 443. | asked 2026-12-30 |
+| IPv6 blocklist | `domains::normalise` accepts a bare or bracketed IP literal and stores it in canonical form, so an IPv6 target can match the domain blocklist and the bypass list. | asked 2026-12-30 |
 | filtering scope | Filtering is made to do what a current uBlock Origin or AdGuard list expects, as far as a proxy can: generic cosmetic rules, scriptlets, procedural rules, rules for names that appear after load, `$redirect` and `$csp`, list directives, trusted lists, injected blocks that survive a page's `Content-Security-Policy`, HTML filters, `$replace`, and every other rule kind the adblock crate drops. The code base may grow for it. | request 2026-12-30 |
 | HTML filters and `$replace` | Bloxy parses, matches and applies `##^` rules, `##^responseheader()` and `replace=` itself, in the proxy, because the adblock crate rejects them. `replace=` runs first, then HTML filters, as in uBlock Origin. | request 2026-12-30 |
 | rule kinds adblock drops | Bloxy handles all of them: `denyallow`, `elemhide`, `specifichide`, `inline-script`, `inline-font`, `header`, `permissions`, `removeparam` with a regular expression or without a value, `uritransform`, `urlskip`, `strict1p`, `strict3p`, regular expressions in `domain=`, regular-expression hostnames on cosmetic rules, and network rules whose pattern adblock cannot compile. | asked 2026-12-30 |
@@ -170,7 +172,7 @@ implementing agent may not.
 | admin Host check | `/api/*` requests are refused unless the `Host` header is an IP literal, `localhost`, `admin.tls_hostname`, or an entry in `admin.allowed_hosts`. | default |
 | DNS message policy | A message with the response bit set is dropped. An opcode other than QUERY gets NOTIMP. A question count other than one gets FORMERR. | default |
 | DNS upstream transport | A query that arrived over TCP is forwarded over TCP. A query that arrived over UDP is forwarded over UDP and a truncated answer is relayed as it is. | default |
-| upstream connection reuse | Each client session keeps its one origin connection as today. A connection that is still usable when the session switches origin or ends goes to a bounded shared idle pool. This step is built only if the measurement in Phase 6 shows it saves handshakes. | request, default |
+| upstream connection reuse | Each client session keeps its one origin connection as today. A connection that is still usable when the session switches origin or ends goes to a bounded shared idle pool. Phase 6 measured 4 origin accepts without the pool and 2 with it, so the pool was built. | request, default |
 | continuous integration | A new workflow runs the line check, `rustfmt`, `clippy` with warnings as errors, and the tests on every push and pull request. `release.yml` keeps publishing from `main`. | default |
 | repository | Work happens on branch `refactor`. `refactor.md` and `EXTMPLT.md` are committed. `AUTH.md` is moved unchanged to `history/auth-plan.md` and its `.gitignore` line is removed. | default |
 | deployment | Unchanged: one binary, a data directory, loopback listen addresses by default. No container image. | default |
@@ -1219,9 +1221,9 @@ toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; strict DNS messages and TCP upstream
-suite|cargo test --locked (161 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3, 4 and 5 done|6 (proxy hardening, rewriter, and connection reuse) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; CONNECT port policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (185 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4, 5 and 6 done|7 (generic cosmetic rules, page policy, and compression) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1578,25 +1580,27 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 5. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 6. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
 | `src/state.rs` | 492 |
-| `src/web/assets/index.html` | 439 |
-| `src/config/validate.rs` | 434 |
-| `src/net_guard.rs` | 430 |
+| `src/web/assets/index.html` | 455 |
+| `src/net_guard.rs` | 433 |
 | `src/web/assets/style.css` | 408 |
+| `src/proxy/tests_hardening.rs` | 381 |
+| `src/web/assets/app.js` | 381 |
 | `history/auth-plan.md` | 375 |
-| `src/web/assets/app.js` | 373 |
 | `src/auth/mod.rs` | 368 |
 | `src/store/fs.rs` | 357 |
 | `src/web/tests/config.rs` | 354 |
 | `src/web/tests/contract.rs` | 324 |
+| `src/filter.rs` | 322 |
+| `src/config/validate.rs` | 321 |
+| `src/proxy/rewrite/splice.rs` | 303 |
 | `src/auth/lockout.rs` | 303 |
-| `src/filter.rs` | 302 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
 
@@ -1694,7 +1698,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0, 1, 2, 3, 4 and 5 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0 to 6 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1705,6 +1709,7 @@ section as it was worked and its progress log.
 | 3 | credentials, lockout, admin listener | `history/phase-03-admin-hardening.md` |
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 | 5 | destination policy and DNS | `history/phase-05-net-guard-dns.md` |
+| 6 | proxy hardening, rewriter, and connection reuse | `history/phase-06-proxy-hardening.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1718,46 +1723,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 6 hardens the proxy, fixes the HTML rewriter, and removes the remaining bottlenecks. It
-builds on `net_guard` (Phase 5), the bypass set (Phase 2) and the limits (Phase 1). The design
-is in **HTML rewriter** under **Architecture** and the retry rule under **Algorithms and
-failure handling**. It touches `src/proxy/`, `src/ca.rs`, `src/filter.rs` and `src/main.rs`.
-
-### Phase 6: proxy hardening, rewriter, and connection reuse `[ ]`
-
-Files: new `src/proxy/pool.rs` (only if step 9 says so); changed `src/proxy/mod.rs`,
-`src/proxy/connect.rs`, `src/proxy/forward.rs`, `src/proxy/target.rs`,
-`src/proxy/headers.rs`, `src/proxy/upstream.rs`, `src/proxy/rewrite/mod.rs`,
-`src/proxy/rewrite/splice.rs`, `src/filter.rs`, `src/ca.rs`, `src/main.rs`,
-`src/config/mod.rs`, `src/config/limits.rs`, `src/config/validate.rs`,
-`src/web/assets/index.html`, `src/web/assets/app.js`, `docs/proxy.md`, `docs/deploy.md`,
-`README.md`.
-
-Reuse: `FilterEngine::check` for the CONNECT check; `net_guard::connect` for the early dial;
-`resolve_target` and `build_url` as the one place host forms are decided; `Upstream::send` for
-the retry; `http1_server()` for the timeouts; `read_all`'s cap-plus-one rule for the streaming
-buffer; moka, already a dependency, for coalescing. New config keys are the Phase 6 rows of
-**Configuration**. No new dependency.
-
-1. `[ ]` Confirm with a test written first that `Authority::host()` keeps IPv6 brackets (`P5`). Record the result; if it is false, `P5` is smaller than described and step 4 shrinks to the `build_url` and `Host` cases.
-2. `[ ]` `S2`: `proxy.allowed_connect_ports` (config, validation, a numeric list field in the Proxy tab); a `CONNECT` to another port is `403`. A tunnelled `CONNECT` is checked with `FilterEngine::check("https://<host>[:port]/", same, "other", "CONNECT")` and a block is `403` with the rule in the event.
-3. `[ ]` `P10` (tunnel): Phase 5 already dials through `net_guard` before answering and returns `403` or `502`. Add `504` when the connect timeout fires, and keep the same order for any remaining tunnel path.
-4. `[ ]` `P5`: `target.rs` strips brackets and lowercases once; `build_url` and the `Host` writer add brackets for IPv6; the CA, the TLS server name and the dialer receive the bare host.
-5. `[ ]` `S9`: `build_outbound` always writes `Host` from the target.
-6. `[ ]` `S6` (proxy): connection semaphore; header timeout through `http1_server()`; timeouts on the client TLS handshake and on the origin's response head (`504`); tunnels and upgraded streams close after `limits.proxy_tunnel_idle_secs` with no bytes in either direction.
-7. `[ ]` `P6`: the one retry described under **Algorithms and failure handling**.
-8. `[ ]` `B4`: `server_config_for` uses `try_get_with`; the fingerprint string is computed once in `load_or_create`.
-9. `[ ]` `B3`: count origin handshakes for a scripted browsing session through a test origin, before and after a prototype idle pool. Build `src/proxy/pool.rs` (bounded per origin and in total, entries expire after `limits.upstream_idle_secs`, a connection is returned only when its sender is ready) only if handshakes drop by a quarter or more; otherwise record the numbers, leave the code as it is, and move `B3` to **Gaps**.
-10. `[ ]` Rewriter eligibility and pass-through (`P10`, `P3`): implement the table under **HTML rewriter**; drop `Range` and `If-Range` from requests that will be rewritten.
-11. `[ ]` Rewriter parsing (`P4`): the insertion-point scanner, written in `splice.rs` as an iterator over tags and their attributes so Phase 7 can reuse it to collect class and id names; per-selector filtering in `cosmetic_payload` (refuse `<` and `</style`); refuse a scriptlet containing `<!--`; weak `ETag` and no `Accept-Ranges` on rewritten responses.
-12. `[ ]` `B7`: decode and splice run in `spawn_blocking` above `REWRITE_BLOCKING_THRESHOLD`; a semaphore of `limits.max_concurrent_rewrites`.
-13. `[ ]` `P7`: `main` also stops on SIGTERM under `#[cfg(unix)]`.
-14. `[ ]` Tests: each refusal row of the proxy table; `CONNECT` to port 22 refused; a filter-listed host refused in tunnel mode; an IPv6-literal origin reached through plain HTTP and through an intercepted tunnel; a request with mismatched `Host` reaches the origin with the target's host; slow-header and idle-tunnel timeouts; the retry fires for a bodiless request and not for one with a body; 20 parallel `server_config_for` calls mint once; a 17 MiB chunked page arrives intact and unmodified; `HEAD`, `304` and `206` responses are untouched; `<header>`, a commented `<head>` and a `>` inside an attribute do not attract the snippet; one bad selector leaves the others in place.
-15. `[ ]` Documentation: `docs/proxy.md`, `docs/deploy.md`, the README's "How filtering works" and "Limitations"; update **Gaps**, **Configuration** and **Interface contract** here.
-16. `[ ]` Check by hand: browse three sites through the proxy with interception on and confirm pages render and blocked events appear; `curl -x http://127.0.0.1:8080 -p telnet://example.com:22` is refused with `403`; `curl -x ... -I` on an HTML page shows the origin's `Content-Length`; `curl -x ... http://[::1]:<port>/` against a local server is refused by policy rather than failing to parse; `kill -TERM` the process and see `shutting down` in the log.
-17. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-06-proxy-hardening.md` and add one row to the table under **Phases**.
-18. `[ ]` Commit: `proxy: CONNECT policy, Host rewrite, timeouts, IPv6 targets, rewriter fixes`.
 
 Phases 7 to 17 make filtering keep pace with current lists. Read the design sections from
 **Cosmetic filtering** to **Browser profiles and the page of a request** under
@@ -2352,3 +2317,4 @@ the fix; and every "check by hand" item in the phase was done and its result not
 Entries for the phase in progress go here, one dated line each. When the phase is done they
 move with it to its file in `history/`. Entries that belong to no single phase go in
 `history/plan-log.md`.
+

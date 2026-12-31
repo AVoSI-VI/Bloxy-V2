@@ -161,7 +161,15 @@ function collectAndSave() {
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
-      setPath(config, path, lines);
+      if (element.dataset.numericList === "true") {
+        setPath(
+          config,
+          path,
+          lines.map((line) => Number(line)),
+        );
+      } else {
+        setPath(config, path, lines);
+      }
     } else {
       const text = element.value.trim();
       // An empty hostname means unset, so the listener's IP is used.

@@ -6,6 +6,7 @@
 //! TCP and TLS handshake per request.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use hyper::body::Incoming;
@@ -16,14 +17,14 @@ use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 
+use super::pool::{ConnectionKey, IdlePool};
+use super::target::Target;
 use super::ProxyBody;
 use crate::net_guard::{ConnectFailure, NetPolicy};
 
-/// Identifies an origin connection: scheme plus authority.
-type ConnectionKey = (bool, String, u16);
-
 pub struct Upstream {
     tls: TlsConnector,
+    pool: Arc<IdlePool>,
     active: tokio::sync::Mutex<Option<Active>>,
 }
 
@@ -32,26 +33,46 @@ struct Active {
     sender: SendRequest<ProxyBody>,
 }
 
+pub(super) struct SendOpts {
+    pub policy: Arc<NetPolicy>,
+    pub connect_timeout: Duration,
+    pub handshake_timeout: Duration,
+    pub response_timeout: Duration,
+}
+
 impl Upstream {
-    pub fn new(tls: TlsConnector) -> Self {
+    pub fn new(tls: TlsConnector, pool: Arc<IdlePool>) -> Self {
         Self {
             tls,
+            pool,
             active: tokio::sync::Mutex::new(None),
         }
     }
 
-    /// Sends `request` to `host:port`, reusing the pooled connection when it
+    /// Sends `request` to the target, reusing the pooled connection when it
     /// targets the same origin and is still usable.
+    pub async fn clear(&self) {
+        if let Some(active) = self.active.lock().await.take() {
+            self.pool.put(active.key, active.sender);
+        }
+    }
+
     pub async fn send(
         &self,
-        use_tls: bool,
-        host: &str,
-        port: u16,
+        target: &Target,
         request: Request<ProxyBody>,
-        policy: &NetPolicy,
-        timeout: std::time::Duration,
+        opts: &SendOpts,
     ) -> std::result::Result<Response<Incoming>, ConnectFailure> {
-        let key: ConnectionKey = (use_tls, host.to_ascii_lowercase(), port);
+        self.send_once(target, request, opts).await
+    }
+
+    async fn send_once(
+        &self,
+        target: &Target,
+        request: Request<ProxyBody>,
+        opts: &SendOpts,
+    ) -> std::result::Result<Response<Incoming>, ConnectFailure> {
+        let key: ConnectionKey = (target.tls, target.host.clone(), target.port);
         let mut active = self.active.lock().await;
 
         let reusable = active
@@ -59,7 +80,14 @@ impl Upstream {
             .is_some_and(|conn| conn.key == key && !conn.sender.is_closed());
 
         if !reusable {
-            let sender = self.connect(use_tls, host, port, policy, timeout).await?;
+            if let Some(previous) = active.take() {
+                self.pool.put(previous.key, previous.sender);
+            }
+            let sender = if let Some(sender) = self.pool.take(&key) {
+                sender
+            } else {
+                self.connect(target, opts).await?
+            };
             *active = Some(Active {
                 key: key.clone(),
                 sender,
@@ -69,40 +97,55 @@ impl Upstream {
         let conn = active.as_mut().expect("connection was just established");
         conn.sender.ready().await.map_err(|error| {
             ConnectFailure::Failed(anyhow::anyhow!(
-                "upstream {host}:{port} closed before the request: {error}"
+                "upstream {}:{} closed before the request: {error}",
+                target.host,
+                target.port
             ))
         })?;
 
-        let response = conn.sender.send_request(request).await.map_err(|error| {
-            ConnectFailure::Failed(anyhow::anyhow!("sending request to {host}:{port}: {error}"))
-        })?;
+        let response =
+            tokio::time::timeout(opts.response_timeout, conn.sender.send_request(request))
+                .await
+                .map_err(|_| ConnectFailure::TimedOut)?
+                .map_err(|error| {
+                    ConnectFailure::Failed(anyhow::anyhow!(
+                        "sending request to {}:{}: {error}",
+                        target.host,
+                        target.port
+                    ))
+                })?;
 
-        // The response head has arrived; the body streams via the connection
-        // task, so the next request need not wait on it here.
         drop(active);
         Ok(response)
     }
 
     async fn connect(
         &self,
-        use_tls: bool,
-        host: &str,
-        port: u16,
-        policy: &NetPolicy,
-        timeout: std::time::Duration,
+        target: &Target,
+        opts: &SendOpts,
     ) -> std::result::Result<SendRequest<ProxyBody>, ConnectFailure> {
-        let tcp = policy.connect(host, port, timeout).await?;
+        let tcp = opts
+            .policy
+            .connect(&target.host, target.port, opts.connect_timeout)
+            .await?;
 
-        if use_tls {
-            let bare = crate::net_guard::strip_brackets(host);
-            let name = ServerName::try_from(bare.to_string()).map_err(|error| {
+        if target.tls {
+            let name = ServerName::try_from(target.host.clone()).map_err(|error| {
                 ConnectFailure::Failed(anyhow::anyhow!(
-                    "{host} is not a valid TLS server name: {error}"
+                    "{} is not a valid TLS server name: {error}",
+                    target.host
                 ))
             })?;
-            let stream = self.tls.connect(name, tcp).await.map_err(|error| {
-                ConnectFailure::Failed(anyhow::anyhow!("TLS handshake with {host}:{port}: {error}"))
-            })?;
+            let stream = tokio::time::timeout(opts.handshake_timeout, self.tls.connect(name, tcp))
+                .await
+                .map_err(|_| ConnectFailure::TimedOut)?
+                .map_err(|error| {
+                    ConnectFailure::Failed(anyhow::anyhow!(
+                        "TLS handshake with {}:{}: {error}",
+                        target.host,
+                        target.port
+                    ))
+                })?;
             handshake(TokioIo::new(stream))
                 .await
                 .map_err(ConnectFailure::Failed)
@@ -114,20 +157,27 @@ impl Upstream {
     }
 }
 
+impl Drop for Upstream {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active.try_lock() {
+            if let Some(conn) = active.take() {
+                self.pool.put(conn.key, conn.sender);
+            }
+        }
+    }
+}
+
 async fn handshake<I>(io: I) -> Result<SendRequest<ProxyBody>>
 where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
     let (sender, connection) = hyper::client::conn::http1::Builder::new()
-        // Some origins are sensitive to header casing; round-tripping it
-        // verbatim keeps the proxy as transparent as possible.
         .preserve_header_case(true)
         .title_case_headers(true)
         .handshake(io)
         .await
         .context("HTTP handshake with upstream")?;
 
-    // `with_upgrades` is required for WebSocket responses to be relayable.
     tokio::spawn(async move {
         if let Err(error) = connection.with_upgrades().await {
             tracing::debug!(%error, "upstream connection ended");
@@ -142,6 +192,10 @@ where
 pub fn tls_connector() -> TlsConnector {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    for cert in test_roots() {
+        let _ = roots.add(cert);
+    }
 
     let mut config = ClientConfig::builder()
         .with_root_certificates(roots)
@@ -149,4 +203,18 @@ pub fn tls_connector() -> TlsConnector {
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
 
     TlsConnector::from(Arc::new(config))
+}
+
+#[cfg(test)]
+static TEST_ROOTS: std::sync::Mutex<Vec<rustls_pki_types::CertificateDer<'static>>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn add_test_root(cert: rustls_pki_types::CertificateDer<'static>) {
+    TEST_ROOTS.lock().unwrap().push(cert);
+}
+
+#[cfg(test)]
+fn test_roots() -> Vec<rustls_pki_types::CertificateDer<'static>> {
+    TEST_ROOTS.lock().unwrap().clone()
 }

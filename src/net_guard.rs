@@ -62,10 +62,12 @@ impl HostResolver for SystemResolver {
     }
 }
 
-/// Why a connect failed. Policy refusals become HTTP 403; the rest become 502.
+/// Why a connect failed. Policy refusals become HTTP 403; timeouts become 504;
+/// the rest become 502.
 #[derive(Debug)]
 pub enum ConnectFailure {
     Refused,
+    TimedOut,
     Failed(anyhow::Error),
 }
 
@@ -73,6 +75,7 @@ impl std::fmt::Display for ConnectFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused => write!(f, "destination policy"),
+            Self::TimedOut => write!(f, "connect timed out"),
             Self::Failed(error) => write!(f, "{error}"),
         }
     }
@@ -167,7 +170,7 @@ impl NetPolicy {
 
         let stream = tokio::time::timeout(timeout, TcpStream::connect(addr))
             .await
-            .map_err(|_| ConnectFailure::Failed(anyhow!("connecting to {addr} timed out")))?
+            .map_err(|_| ConnectFailure::TimedOut)?
             .map_err(|error| {
                 ConnectFailure::Failed(anyhow!("connecting to {host}:{port}: {error}"))
             })?;

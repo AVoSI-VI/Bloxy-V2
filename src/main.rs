@@ -124,7 +124,7 @@ async fn run(args: Args) -> Result<()> {
     // Any service exiting is a fatal condition: they are all supposed to run
     // until shutdown.
     tokio::select! {
-        _ = tokio::signal::ctrl_c() => {
+        _ = shutdown_signal() => {
             tracing::info!("shutting down");
             Ok(())
         }
@@ -135,6 +135,23 @@ async fn run(args: Args) -> Result<()> {
                 Err(error) => Err(anyhow::anyhow!("a service task panicked: {error}")),
             }
         }
+    }
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

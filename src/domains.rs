@@ -82,12 +82,24 @@ fn suffixes(host: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Lowercases, strips a trailing root dot, and rejects anything that is not a
-/// plausible hostname (blocklists are full of junk lines). Borrows when the
+/// plausible hostname (blocklists are full of junk lines). A bare or bracketed
+/// IP literal is accepted and stored in canonical form. Borrows when the
 /// input is already in that form.
 pub(crate) fn normalise(domain: &str) -> Option<Cow<'_, str>> {
     let trimmed = domain.trim().trim_end_matches('.');
     if trimmed.is_empty() || trimmed.len() > 253 {
         return None;
+    }
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        let canonical = ip.to_string();
+        if canonical == trimmed {
+            return Some(Cow::Borrowed(trimmed));
+        }
+        return Some(Cow::Owned(canonical));
     }
     if !trimmed
         .bytes()
@@ -230,6 +242,18 @@ mod tests {
     fn empty_bypass_patterns_match_nothing() {
         assert!(!compile_bypass(&[String::new()]).is_blocked("example.com"));
         assert!(!compile_bypass(&[]).is_blocked("example.com"));
+    }
+
+    #[test]
+    fn ipv6_literals_match_exactly() {
+        let mut set = DomainSet::new();
+        set.block("::1");
+        set.block("[2001:db8::1]");
+        assert!(set.is_blocked("::1"));
+        assert!(set.is_blocked("[::1]"));
+        assert!(set.is_blocked("2001:db8::1"));
+        assert!(!set.is_blocked("::2"));
+        assert_eq!(normalise("0:0:0:0:0:0:0:1").as_deref(), Some("::1"));
     }
 
     #[test]

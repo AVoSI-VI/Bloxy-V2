@@ -37,6 +37,8 @@ pub const EVENT_REASON_MAX: usize = 256;
 pub const DNS_UDP_QUERY_BUFFER: usize = 4096;
 /// Read buffer for the brotli decoder.
 pub const BROTLI_BUFFER: usize = 32 * 1024;
+/// Decode and splice leave the async worker above this many bytes.
+pub const REWRITE_BLOCKING_THRESHOLD: usize = 64 * 1024;
 
 pub const DEFAULT_LIST_FETCH_CONCURRENCY: usize = 6;
 pub const DEFAULT_LIST_FETCH_TIMEOUT_SECS: u64 = 60;
@@ -58,6 +60,15 @@ pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_DNS_MAX_INFLIGHT: usize = 1024;
 pub const DEFAULT_DNS_TCP_MAX_CONNECTIONS: usize = 256;
 pub const DEFAULT_DNS_TCP_IDLE_SECS: u64 = 10;
+pub const DEFAULT_PROXY_MAX_CONNECTIONS: usize = 1024;
+pub const DEFAULT_PROXY_HEADER_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_PROXY_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
+pub const DEFAULT_PROXY_RESPONSE_TIMEOUT_SECS: u64 = 120;
+pub const DEFAULT_PROXY_TUNNEL_IDLE_SECS: u64 = 1800;
+pub const DEFAULT_MAX_CONCURRENT_REWRITES: usize = 8;
+pub const DEFAULT_UPSTREAM_IDLE_SECS: u64 = 30;
+pub const DEFAULT_UPSTREAM_IDLE_PER_ORIGIN: usize = 6;
+pub const DEFAULT_UPSTREAM_IDLE_TOTAL: usize = 256;
 
 /// Inclusive bounds checked by [`super::Config::validate`].
 pub const LIST_FETCH_CONCURRENCY_MIN: usize = 1;
@@ -101,51 +112,58 @@ pub const DNS_TCP_MAX_CONNECTIONS_MIN: usize = 1;
 pub const DNS_TCP_MAX_CONNECTIONS_MAX: usize = 4096;
 pub const DNS_TCP_IDLE_SECS_MIN: u64 = 1;
 pub const DNS_TCP_IDLE_SECS_MAX: u64 = 300;
+pub const PROXY_MAX_CONNECTIONS_MIN: usize = 1;
+pub const PROXY_MAX_CONNECTIONS_MAX: usize = 65_536;
+pub const PROXY_HEADER_TIMEOUT_SECS_MIN: u64 = 1;
+pub const PROXY_HEADER_TIMEOUT_SECS_MAX: u64 = 120;
+pub const PROXY_HANDSHAKE_TIMEOUT_SECS_MIN: u64 = 1;
+pub const PROXY_HANDSHAKE_TIMEOUT_SECS_MAX: u64 = 120;
+pub const PROXY_RESPONSE_TIMEOUT_SECS_MIN: u64 = 1;
+pub const PROXY_RESPONSE_TIMEOUT_SECS_MAX: u64 = 600;
+pub const PROXY_TUNNEL_IDLE_SECS_MIN: u64 = 1;
+pub const PROXY_TUNNEL_IDLE_SECS_MAX: u64 = 86_400;
+pub const MAX_CONCURRENT_REWRITES_MIN: usize = 1;
+pub const MAX_CONCURRENT_REWRITES_MAX: usize = 64;
+pub const UPSTREAM_IDLE_SECS_MIN: u64 = 1;
+pub const UPSTREAM_IDLE_SECS_MAX: u64 = 300;
+pub const UPSTREAM_IDLE_PER_ORIGIN_MIN: usize = 1;
+pub const UPSTREAM_IDLE_PER_ORIGIN_MAX: usize = 64;
+pub const UPSTREAM_IDLE_TOTAL_MIN: usize = 1;
+pub const UPSTREAM_IDLE_TOTAL_MAX: usize = 4096;
 
 /// Runtime tunables. Missing fields keep today's constants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct LimitsConfig {
-    #[serde(default = "default_list_fetch_concurrency")]
     pub list_fetch_concurrency: usize,
-    #[serde(default = "default_list_fetch_timeout_secs")]
     pub list_fetch_timeout_secs: u64,
-    #[serde(default = "default_list_max_bytes")]
     pub list_max_bytes: u64,
-    #[serde(default = "default_max_events")]
     pub max_events: usize,
-    #[serde(default = "default_session_idle_secs")]
     pub session_idle_secs: u64,
-    #[serde(default = "default_max_sessions")]
     pub max_sessions: usize,
-    #[serde(default = "default_login_failure_delay_ms")]
     pub login_failure_delay_ms: u64,
-    #[serde(default = "default_lockout_failures")]
     pub lockout_failures: u32,
-    #[serde(default = "default_lockout_window_secs")]
     pub lockout_window_secs: u64,
-    #[serde(default = "default_lockout_max_tracked")]
     pub lockout_max_tracked: usize,
-    #[serde(default = "default_max_password_verifications")]
     pub max_password_verifications: usize,
-    #[serde(default = "default_admin_max_connections")]
     pub admin_max_connections: usize,
-    #[serde(default = "default_admin_header_timeout_secs")]
     pub admin_header_timeout_secs: u64,
-    #[serde(default = "default_max_buffered_body_bytes")]
     pub max_buffered_body_bytes: usize,
-    #[serde(default = "default_cert_cache_hosts")]
     pub cert_cache_hosts: u64,
-    #[serde(default = "default_cert_cache_ttl_secs")]
     pub cert_cache_ttl_secs: u64,
-    #[serde(default = "default_connect_timeout_secs")]
     pub connect_timeout_secs: u64,
-    #[serde(default = "default_dns_max_inflight")]
     pub dns_max_inflight: usize,
-    #[serde(default = "default_dns_tcp_max_connections")]
     pub dns_tcp_max_connections: usize,
-    #[serde(default = "default_dns_tcp_idle_secs")]
     pub dns_tcp_idle_secs: u64,
+    pub proxy_max_connections: usize,
+    pub proxy_header_timeout_secs: u64,
+    pub proxy_handshake_timeout_secs: u64,
+    pub proxy_response_timeout_secs: u64,
+    pub proxy_tunnel_idle_secs: u64,
+    pub max_concurrent_rewrites: usize,
+    pub upstream_idle_secs: u64,
+    pub upstream_idle_per_origin: usize,
+    pub upstream_idle_total: usize,
 }
 
 impl Default for LimitsConfig {
@@ -171,6 +189,15 @@ impl Default for LimitsConfig {
             dns_max_inflight: DEFAULT_DNS_MAX_INFLIGHT,
             dns_tcp_max_connections: DEFAULT_DNS_TCP_MAX_CONNECTIONS,
             dns_tcp_idle_secs: DEFAULT_DNS_TCP_IDLE_SECS,
+            proxy_max_connections: DEFAULT_PROXY_MAX_CONNECTIONS,
+            proxy_header_timeout_secs: DEFAULT_PROXY_HEADER_TIMEOUT_SECS,
+            proxy_handshake_timeout_secs: DEFAULT_PROXY_HANDSHAKE_TIMEOUT_SECS,
+            proxy_response_timeout_secs: DEFAULT_PROXY_RESPONSE_TIMEOUT_SECS,
+            proxy_tunnel_idle_secs: DEFAULT_PROXY_TUNNEL_IDLE_SECS,
+            max_concurrent_rewrites: DEFAULT_MAX_CONCURRENT_REWRITES,
+            upstream_idle_secs: DEFAULT_UPSTREAM_IDLE_SECS,
+            upstream_idle_per_origin: DEFAULT_UPSTREAM_IDLE_PER_ORIGIN,
+            upstream_idle_total: DEFAULT_UPSTREAM_IDLE_TOTAL,
         }
     }
 }
@@ -207,65 +234,24 @@ impl LimitsConfig {
     pub fn dns_tcp_idle(&self) -> Duration {
         Duration::from_secs(self.dns_tcp_idle_secs)
     }
-}
 
-fn default_list_fetch_concurrency() -> usize {
-    DEFAULT_LIST_FETCH_CONCURRENCY
-}
-fn default_list_fetch_timeout_secs() -> u64 {
-    DEFAULT_LIST_FETCH_TIMEOUT_SECS
-}
-fn default_list_max_bytes() -> u64 {
-    DEFAULT_LIST_MAX_BYTES
-}
-fn default_max_events() -> usize {
-    DEFAULT_MAX_EVENTS
-}
-fn default_session_idle_secs() -> u64 {
-    DEFAULT_SESSION_IDLE_SECS
-}
-fn default_max_sessions() -> usize {
-    DEFAULT_MAX_SESSIONS
-}
-fn default_login_failure_delay_ms() -> u64 {
-    DEFAULT_LOGIN_FAILURE_DELAY_MS
-}
-fn default_lockout_failures() -> u32 {
-    DEFAULT_LOCKOUT_FAILURES
-}
-fn default_lockout_window_secs() -> u64 {
-    DEFAULT_LOCKOUT_WINDOW_SECS
-}
-fn default_lockout_max_tracked() -> usize {
-    DEFAULT_LOCKOUT_MAX_TRACKED
-}
-fn default_max_password_verifications() -> usize {
-    DEFAULT_MAX_PASSWORD_VERIFICATIONS
-}
-fn default_admin_max_connections() -> usize {
-    DEFAULT_ADMIN_MAX_CONNECTIONS
-}
-fn default_admin_header_timeout_secs() -> u64 {
-    DEFAULT_ADMIN_HEADER_TIMEOUT_SECS
-}
-fn default_max_buffered_body_bytes() -> usize {
-    DEFAULT_MAX_BUFFERED_BODY_BYTES
-}
-fn default_cert_cache_hosts() -> u64 {
-    DEFAULT_CERT_CACHE_HOSTS
-}
-fn default_cert_cache_ttl_secs() -> u64 {
-    DEFAULT_CERT_CACHE_TTL_SECS
-}
-fn default_connect_timeout_secs() -> u64 {
-    DEFAULT_CONNECT_TIMEOUT_SECS
-}
-fn default_dns_max_inflight() -> usize {
-    DEFAULT_DNS_MAX_INFLIGHT
-}
-fn default_dns_tcp_max_connections() -> usize {
-    DEFAULT_DNS_TCP_MAX_CONNECTIONS
-}
-fn default_dns_tcp_idle_secs() -> u64 {
-    DEFAULT_DNS_TCP_IDLE_SECS
+    pub fn proxy_header_timeout(&self) -> Duration {
+        Duration::from_secs(self.proxy_header_timeout_secs)
+    }
+
+    pub fn proxy_handshake_timeout(&self) -> Duration {
+        Duration::from_secs(self.proxy_handshake_timeout_secs)
+    }
+
+    pub fn proxy_response_timeout(&self) -> Duration {
+        Duration::from_secs(self.proxy_response_timeout_secs)
+    }
+
+    pub fn proxy_tunnel_idle(&self) -> Duration {
+        Duration::from_secs(self.proxy_tunnel_idle_secs)
+    }
+
+    pub fn upstream_idle(&self) -> Duration {
+        Duration::from_secs(self.upstream_idle_secs)
+    }
 }

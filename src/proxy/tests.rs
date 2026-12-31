@@ -1,4 +1,4 @@
-use super::testkit::{boot_proxy, proxy_request, Origin};
+use super::testkit::{allow_ports, boot_proxy, proxy_request, Origin};
 
 #[tokio::test]
 async fn loopback_destination_is_forbidden() {
@@ -79,7 +79,7 @@ async fn connect_to_link_local_is_forbidden_before_200() {
 
 #[tokio::test]
 async fn connect_to_loopback_is_forbidden_without_the_test_switch() {
-    let proxy = boot_proxy(|_| {}).await;
+    let proxy = boot_proxy(|config| allow_ports(config, &[9])).await;
     proxy.state.proxy_policy().set_allow_loopback(false);
     let response = proxy_request(
         proxy.addr,
@@ -90,4 +90,8 @@ async fn connect_to_loopback_is_forbidden_without_the_test_switch() {
         response.starts_with("HTTP/1.1 403"),
         "expected 403, got {response}"
     );
+    let events = proxy.state.stats.recent(10);
+    assert!(events
+        .iter()
+        .any(|event| event.reason == "destination policy"));
 }

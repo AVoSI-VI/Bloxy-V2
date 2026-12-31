@@ -156,29 +156,33 @@ verbatim to an upstream resolver, which preserves record types and EDNS options
 bloxy does not need to understand.
 
 **Proxy.** Plain HTTP arrives as absolute-form requests. HTTPS arrives as
-`CONNECT`. When interception is on and the host is not bypassed, bloxy answers
+`CONNECT`, and only to ports in `proxy.allowed_connect_ports` (default 443).
+When interception is on and the host is not bypassed, bloxy answers
 the tunnel itself with a minted certificate, then filters the requests inside.
 When interception is off, or the host is on the bypass list, bloxy dials the
 origin first and answers the tunnel only after that connection exists; the
-bytes are then relayed without inspection. Use the bypass list for apps that
+bytes are then relayed without inspection. A tunnelled `CONNECT` is also
+checked against the filter lists. Use the bypass list for apps that
 pin certificates. Upstream certificates are always verified against the
 webpki root store, so interception does not weaken the connection to the
-origin. WebSocket upgrades are relayed through the tunnel.
+origin. WebSocket upgrades are relayed through the tunnel. The outbound
+`Host` is written from the request target.
 
 Requests are matched against the filter lists using the resource type from
 `Sec-Fetch-Dest`, falling back to `Accept` and the URL's file extension.
 Blocked requests get a `403`. The admin interface records what was blocked and
 which rule did it.
 
-**Cosmetic filters.** With interception on, HTML responses are buffered,
-decompressed, and have a `<style>` block of element-hiding selectors plus any
-scriptlets spliced in right after `<head>`. gzip, deflate, brotli, and zstd are
-all understood. Requests for documents advertise exactly that set, so an origin
-cannot pick a coding that would push the page through unfiltered; other requests
-are untouched and stream straight through.
+**Cosmetic filters.** With interception on, HTML `GET` responses with status
+`200` are buffered, decompressed, and have a `<style>` block of element-hiding
+selectors plus any scriptlets spliced in right after `<head>`. gzip, deflate,
+brotli, and zstd are all understood. Requests that will be rewritten advertise
+exactly that set, so an origin cannot pick a coding that would push the page
+through unfiltered; other requests are untouched and stream straight through.
 
-Decompressed pages above 16 MB are served as they arrived rather than rewritten,
-which caps what a compression bomb can cost.
+Pages above 16 MB on the wire, or whose decoded body exceeds that cap, are
+served as they arrived rather than rewritten, which caps what a compression
+bomb can cost. `HEAD`, `304` and `206` responses are left untouched.
 
 ## Configuration
 

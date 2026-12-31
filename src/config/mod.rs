@@ -3,6 +3,7 @@
 
 mod limits;
 mod validate;
+mod validate_limits;
 
 use std::net::SocketAddr;
 
@@ -35,6 +36,8 @@ pub struct ProxyConfig {
     /// When true, private LAN destinations are refused as well as loopback,
     /// link-local and bloxy's own listeners.
     pub block_private_networks: bool,
+    /// Ports `CONNECT` may name. Default `[443]`.
+    pub allowed_connect_ports: Vec<u16>,
 }
 
 impl Default for ProxyConfig {
@@ -45,6 +48,7 @@ impl Default for ProxyConfig {
             mitm_enabled: true,
             mitm_bypass: Vec::new(),
             block_private_networks: false,
+            allowed_connect_ports: vec![443],
         }
     }
 }
@@ -245,6 +249,12 @@ mod tests {
         assert!(!loaded.admin.tls_enabled);
         assert!(loaded.admin.tls_hostname.is_none());
         assert!(loaded.admin.allowed_hosts.is_empty());
+    }
+
+    #[test]
+    fn missing_connect_ports_default_to_443() {
+        let loaded = Config::parse("{\"proxy\":{\"listen\":\"127.0.0.1:8080\"}}").unwrap();
+        assert_eq!(loaded.proxy.allowed_connect_ports, vec![443]);
     }
 
     #[test]

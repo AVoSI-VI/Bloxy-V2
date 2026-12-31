@@ -7,17 +7,20 @@
 mod coding;
 mod splice;
 
-use bytes::Bytes;
-use http_body_util::{BodyExt, Limited};
+use bytes::{Bytes, BytesMut};
+use futures::StreamExt;
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::header::{
-    HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING,
+    HeaderValue, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
+    ETAG, TRANSFER_ENCODING,
 };
-use hyper::Response;
+use hyper::{Method, Response, StatusCode};
 
+use crate::config::REWRITE_BLOCKING_THRESHOLD;
 use crate::filter::CosmeticPayload;
 
-use super::{full_body, ProxyBody};
+use super::body::ProxyBody;
 use coding::{decode, Coding};
 use splice::{build_snippet, splice};
 
@@ -25,10 +28,15 @@ use splice::{build_snippet, splice};
 pub(super) const BROTLI_BUFFER: usize = crate::config::BROTLI_BUFFER;
 
 /// The content codings [`decode`] understands, as an `Accept-Encoding` value.
-///
-/// The proxy sends this on requests whose response it intends to rewrite, so an
-/// origin cannot pick a coding that would force the page through unfiltered.
 pub const ACCEPTED_ENCODINGS: &str = "gzip, deflate, br, zstd, identity";
+
+/// True when this request and response may be rewritten.
+pub fn may_rewrite(method: &Method, response: &Response<Incoming>, max_buffered: usize) -> bool {
+    method == Method::GET
+        && response.status() == StatusCode::OK
+        && !response.headers().contains_key(CONTENT_RANGE)
+        && is_rewritable_html(response, max_buffered)
+}
 
 /// True when the response looks like HTML we can safely rewrite.
 pub fn is_rewritable_html(response: &Response<Incoming>, max_buffered: usize) -> bool {
@@ -45,8 +53,6 @@ pub fn is_rewritable_html(response: &Response<Incoming>, max_buffered: usize) ->
         return false;
     }
 
-    // The proxy narrows the request's Accept-Encoding for HTML, so this should
-    // already hold; it is checked here because an origin may ignore that.
     let encoding_ok = Coding::of(response.headers()).is_some();
 
     let small_enough = response
@@ -59,11 +65,12 @@ pub fn is_rewritable_html(response: &Response<Incoming>, max_buffered: usize) ->
     encoding_ok && small_enough
 }
 
+enum Buffered {
+    Complete(Bytes),
+    Overflow { prefix: Bytes, rest: Incoming },
+}
+
 /// Buffers an HTML response, injects `payload`, and returns it decompressed.
-///
-/// The body is consumed, so this can only be called once `is_rewritable_html`
-/// has confirmed the response is a candidate. On any decoding failure the
-/// original bytes are passed through unmodified.
 pub async fn inject(
     response: Response<Incoming>,
     payload: &CosmeticPayload,
@@ -71,37 +78,34 @@ pub async fn inject(
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     let (mut parts, body) = response.into_parts();
 
-    let collected = match Limited::new(body, max_buffered).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(error) => {
-            tracing::debug!(%error, "could not buffer HTML response; serving an error");
-            let mut error_response = Response::new(full_body(Bytes::from_static(
-                b"bloxy could not buffer this response for filtering",
-            )));
-            *error_response.status_mut() = hyper::StatusCode::BAD_GATEWAY;
-            return Ok(error_response);
+    let collected = match buffer_body(body, max_buffered).await? {
+        Buffered::Complete(bytes) => bytes,
+        Buffered::Overflow { prefix, rest } => {
+            return Ok(Response::from_parts(parts, prefixed_body(prefix, rest)));
         }
     };
 
-    let decoded = match Coding::of(&parts.headers)
-        .and_then(|coding| decode(&collected, coding, max_buffered))
-    {
-        Some(decoded) => decoded,
-        None => {
-            tracing::debug!(
-                encoding = ?parts.headers.get(CONTENT_ENCODING),
-                "could not decode HTML body; leaving it untouched"
-            );
-            // Re-emit exactly what arrived, encoding header included.
-            return Ok(Response::from_parts(parts, full_body(collected)));
-        }
+    let headers = parts.headers.clone();
+    let payload = payload.clone();
+    let for_rewrite = collected.clone();
+    let rewritten = if collected.len() > REWRITE_BLOCKING_THRESHOLD {
+        tokio::task::spawn_blocking(move || {
+            rewrite_bytes(&for_rewrite, &headers, &payload, max_buffered)
+        })
+        .await
+        .unwrap_or(None)
+    } else {
+        rewrite_bytes(&collected, &parts.headers, &payload, max_buffered)
     };
 
-    let injected = splice(&decoded, &build_snippet(payload));
+    let Some(injected) = rewritten else {
+        return Ok(Response::from_parts(parts, super::full_body(collected)));
+    };
 
-    // The body is now plain bytes of a known length.
     parts.headers.remove(CONTENT_ENCODING);
     parts.headers.remove(TRANSFER_ENCODING);
+    parts.headers.remove(ACCEPT_RANGES);
+    weaken_etag(&mut parts.headers);
     parts.headers.insert(
         CONTENT_LENGTH,
         HeaderValue::from_str(&injected.len().to_string())
@@ -110,6 +114,59 @@ pub async fn inject(
 
     Ok(Response::from_parts(
         parts,
-        full_body(Bytes::from(injected)),
+        super::full_body(Bytes::from(injected)),
     ))
+}
+
+fn rewrite_bytes(
+    collected: &Bytes,
+    headers: &hyper::HeaderMap,
+    payload: &CosmeticPayload,
+    max_buffered: usize,
+) -> Option<Vec<u8>> {
+    let decoded = Coding::of(headers).and_then(|coding| decode(collected, coding, max_buffered))?;
+    Some(splice(&decoded, &build_snippet(payload)))
+}
+
+async fn buffer_body(mut body: Incoming, max_buffered: usize) -> Result<Buffered, hyper::Error> {
+    let mut collected = BytesMut::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame?;
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        if collected.len() + data.len() > max_buffered {
+            collected.extend_from_slice(&data);
+            return Ok(Buffered::Overflow {
+                prefix: collected.freeze(),
+                rest: body,
+            });
+        }
+        collected.extend_from_slice(&data);
+    }
+    Ok(Buffered::Complete(collected.freeze()))
+}
+
+fn prefixed_body(prefix: Bytes, rest: Incoming) -> ProxyBody {
+    let prefix_stream =
+        futures::stream::once(
+            async move { Ok::<_, hyper::Error>(hyper::body::Frame::data(prefix)) },
+        );
+    let rest_stream =
+        BodyExt::into_data_stream(rest).map(|chunk| chunk.map(hyper::body::Frame::data));
+    BodyExt::boxed(http_body_util::StreamBody::new(
+        prefix_stream.chain(rest_stream),
+    ))
+}
+
+fn weaken_etag(headers: &mut hyper::HeaderMap) {
+    let Some(value) = headers.get(ETAG).and_then(|value| value.to_str().ok()) else {
+        return;
+    };
+    if value.starts_with("W/") || value.starts_with("w/") {
+        return;
+    }
+    if let Ok(weak) = HeaderValue::from_str(&format!("W/{value}")) {
+        headers.insert(ETAG, weak);
+    }
 }

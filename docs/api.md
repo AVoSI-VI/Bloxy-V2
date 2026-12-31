@@ -43,7 +43,7 @@ other JSON routes accept up to 2 MiB.
 | `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}`; a failed URL keeps its `error` until that URL refreshes or leaves the config | yes |
 | `GET /api/v1/events` | session or token | query `limit`, default 200, capped at `limits.max_events` | `200 [Event]` | yes |
 | `DELETE /api/v1/events` | session or token | | `200 {ok}` | yes |
-| `POST /api/v1/domains` | session or token | `{list, action, domain}`; `domain` must pass host normalisation | `200 {ok, domain}` | yes |
+| `POST /api/v1/domains` | session or token | `{list, action, domain}`; `domain` must pass host normalisation, including IPv6 literals | `200 {ok, domain}` | yes |
 
 Old `/api/*` paths answer `404 route.not_found`. A known path with the wrong
 method answers `405 route.method_not_allowed`. Unknown non-API paths stay `404`.

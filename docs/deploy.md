@@ -17,9 +17,9 @@ On Windows the mode bits above have no effect. Restricting the data directory
 to the current user is Phase 21 (`icacls`). Until then, keep the directory
 readable only by the account that runs bloxy.
 
-A `config.json` written by this version includes a `limits` object and
-`proxy.block_private_networks`. An older binary rejects unknown keys, so a
-downgrade needs those keys removed.
+A `config.json` written by this version includes a `limits` object,
+`proxy.block_private_networks` and `proxy.allowed_connect_ports`. An older
+binary rejects unknown keys, so a downgrade needs those keys removed.
 
 ## `config.json` keys
 
@@ -30,6 +30,7 @@ downgrade needs those keys removed.
 | `proxy.mitm_enabled` | `true` | intercept HTTPS |
 | `proxy.mitm_bypass` | `[]` | hosts never intercepted, subdomains included; a leading dot is ignored |
 | `proxy.block_private_networks` | `false` | also refuse private LAN destinations; loopback, link-local and bloxy's own listeners are always refused |
+| `proxy.allowed_connect_ports` | `[443]` | ports `CONNECT` may name; each port 1–65535; interception applies to every allowed port |
 | `dns.enabled` | `true` | |
 | `dns.listen` | `127.0.0.1:5353` | UDP and TCP; restart to apply |
 | `dns.upstreams` | `1.1.1.1:53`, `9.9.9.9:53` | tried in order; must not equal `dns.listen`, use port 0, or be unspecified |
@@ -82,6 +83,15 @@ untouched. Missing keys keep the defaults.
 | `limits.dns_max_inflight` | `1024` | 1–65536 | DNS queries being answered at once |
 | `limits.dns_tcp_max_connections` | `256` | 1–4096 | DNS TCP client ceiling |
 | `limits.dns_tcp_idle_secs` | `10` | 1–300 | DNS TCP idle timeout without a complete frame |
+| `limits.proxy_max_connections` | `1024` | 1–65536 | client connections to the proxy |
+| `limits.proxy_header_timeout_secs` | `30` | 1–120 | proxy request-head timeout |
+| `limits.proxy_handshake_timeout_secs` | `10` | 1–120 | client TLS handshake and origin TLS handshake |
+| `limits.proxy_response_timeout_secs` | `120` | 1–600 | wait for an origin's response head |
+| `limits.proxy_tunnel_idle_secs` | `1800` | 1–86400 | idle tunnel or upgraded stream |
+| `limits.max_concurrent_rewrites` | `8` | 1–64 | pages buffered for injection at once |
+| `limits.upstream_idle_secs` | `30` | 1–300 | shared idle origin connection lifetime |
+| `limits.upstream_idle_per_origin` | `6` | 1–64 | idle connections kept per origin |
+| `limits.upstream_idle_total` | `256` | 1–4096 | idle connections kept in total |
 
 ## Build constants
 
@@ -101,3 +111,4 @@ These are compile-time constants, not `config.json` keys.
 | API body limit | `2 MiB` | `src/config/limits.rs` |
 | auth body limit | `16 KiB` | `src/config/limits.rs` |
 | password permit wait | `250` ms | `src/config/limits.rs` |
+| rewrite blocking threshold | `64 KiB` | `src/config/limits.rs` |

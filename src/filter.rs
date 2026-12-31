@@ -101,16 +101,22 @@ impl FilterEngine {
 
         // Stable output keeps injected HTML byte-identical across requests,
         // which makes debugging far easier.
+        selectors.retain(|selector| !selector.contains('<') && !selector.contains("</style"));
         selectors.sort_unstable();
 
         Some(CosmeticPayload {
             css: if selectors.is_empty() {
                 String::new()
             } else {
-                format!("{}{{display:none !important;}}", selectors.join(","))
+                selectors
+                    .iter()
+                    .map(|selector| format!("{selector}{{display:none !important;}}"))
+                    .collect::<Vec<_>>()
+                    .join("")
             },
             script: resources.injected_script,
         })
+        .filter(|payload| !payload.css.is_empty() || !payload.script.trim().is_empty())
     }
 }
 
@@ -270,6 +276,20 @@ mod tests {
         let payload = engine.cosmetic_payload("https://example.com/page").unwrap();
         assert!(payload.css.contains(".ad-banner"));
         assert!(payload.css.contains("display:none !important"));
+    }
+
+    #[test]
+    fn unsafe_selectors_are_dropped_one_by_one() {
+        let engine = FilterEngine::build(
+            vec![(
+                "test".into(),
+                "example.com##.ok\nexample.com##.bad<style\n".into(),
+            )],
+            &[],
+        );
+        let payload = engine.cosmetic_payload("https://example.com/page").unwrap();
+        assert!(payload.css.contains(".ok{display:none !important;}"));
+        assert!(!payload.css.contains(".bad"));
     }
 
     #[test]

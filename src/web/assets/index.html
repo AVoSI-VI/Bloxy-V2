@@ -272,6 +272,22 @@
             refused. Tick this to refuse LAN addresses as well.
           </p>
         </div>
+        <div class="field">
+          <label for="connect-ports">Allowed CONNECT ports</label>
+          <textarea
+            id="connect-ports"
+            rows="3"
+            spellcheck="false"
+            data-config="proxy.allowed_connect_ports"
+            data-numeric-list="true"
+            placeholder="443"
+          ></textarea>
+          <p class="hint">
+            One port per line. CONNECT to any other port is refused. HTTPS on
+            an allowed port is intercepted when interception is on; a non-TLS
+            port on this list will fail the handshake.
+          </p>
+        </div>
 
         <h2>Certificate authority</h2>
         <p class="hint">

@@ -41,7 +41,13 @@ impl Coding {
 
 pub(super) fn decode(body: &[u8], coding: Coding, max_buffered: usize) -> Option<Vec<u8>> {
     match coding {
-        Coding::Identity => Some(body.to_vec()),
+        Coding::Identity => {
+            if body.len() > max_buffered {
+                None
+            } else {
+                Some(body.to_vec())
+            }
+        }
         Coding::Gzip => read_all(flate2::read::GzDecoder::new(body), max_buffered),
         // Servers disagree on whether "deflate" means zlib or raw; try zlib
         // first since that is what the specification requires.

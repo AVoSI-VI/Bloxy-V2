@@ -32,6 +32,7 @@ pub struct CertAuthority {
     leaf_key_der: PrivateKeyDer<'static>,
     cache: Cache<String, Arc<ServerConfig>>,
     clock: Arc<dyn Clock>,
+    fingerprint: String,
 }
 
 impl CertAuthority {
@@ -63,6 +64,8 @@ impl CertAuthority {
         let leaf_key = KeyPair::generate().context("generating leaf key pair")?;
         let leaf_key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
 
+        let fingerprint = format_fingerprint(ca_der.as_ref());
+
         Ok(Self {
             issuer,
             ca_der,
@@ -74,6 +77,7 @@ impl CertAuthority {
                 .time_to_live(limits.cert_cache_ttl())
                 .build(),
             clock,
+            fingerprint,
         })
     }
 
@@ -86,15 +90,7 @@ impl CertAuthority {
     /// Lowercase hex SHA-256 of the CA certificate, so the user can verify what
     /// they installed. Colon-separated pairs; the admin UI shows this as-is.
     pub fn fingerprint(&self) -> String {
-        let digits = hex(&sha256(self.ca_der.as_ref()));
-        let mut formatted = String::with_capacity(digits.len() + digits.len() / 2);
-        for (index, digit) in digits.chars().enumerate() {
-            if index > 0 && index % 2 == 0 {
-                formatted.push(':');
-            }
-            formatted.push(digit);
-        }
-        formatted
+        self.fingerprint.clone()
     }
 
     pub fn cached_hosts(&self) -> u64 {
@@ -104,14 +100,12 @@ impl CertAuthority {
     /// Returns a ready-to-use rustls config presenting a certificate for
     /// `host`, minting and caching one if needed.
     pub fn server_config_for(&self, host: &str) -> Result<Arc<ServerConfig>> {
-        let host = host.to_ascii_lowercase();
-        if let Some(config) = self.cache.get(&host) {
-            return Ok(config);
-        }
-
-        let config = Arc::new(self.build_server_config(&host)?);
-        self.cache.insert(host, config.clone());
-        Ok(config)
+        let host = crate::net_guard::strip_brackets(host).to_ascii_lowercase();
+        self.cache
+            .try_get_with(host.clone(), || {
+                self.build_server_config(&host).map(Arc::new)
+            })
+            .map_err(|error| anyhow::anyhow!("{error}"))
     }
 
     fn build_server_config(&self, host: &str) -> Result<ServerConfig> {
@@ -195,6 +189,18 @@ fn pem_to_der(pem: &str) -> Result<CertificateDer<'static>> {
     Ok(first)
 }
 
+fn format_fingerprint(der: &[u8]) -> String {
+    let digits = hex(&sha256(der));
+    let mut formatted = String::with_capacity(digits.len() + digits.len() / 2);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && index % 2 == 0 {
+            formatted.push(':');
+        }
+        formatted.push(digit);
+    }
+    formatted
+}
+
 pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     use sha2::Digest;
     sha2::Sha256::digest(data).into()
@@ -261,5 +267,25 @@ mod tests {
         let first = ca.server_config_for("example.com").unwrap();
         let second = ca.server_config_for("EXAMPLE.com").unwrap();
         assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn parallel_mints_share_one_config() {
+        crate::testkit::install_crypto();
+        let store = MemStore::new();
+        let ca = Arc::new(test_ca(&store));
+        let handles: Vec<_> = (0..20)
+            .map(|_| {
+                let ca = ca.clone();
+                std::thread::spawn(move || ca.server_config_for("parallel.test").unwrap())
+            })
+            .collect();
+        let configs: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert!(configs
+            .windows(2)
+            .all(|pair| Arc::ptr_eq(&pair[0], &pair[1])));
     }
 }

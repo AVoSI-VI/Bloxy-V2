@@ -1,5 +1,8 @@
+use std::borrow::Cow;
+
 use hyper::body::Incoming;
 use hyper::header::HOST;
+use hyper::http::uri::Authority;
 use hyper::Request;
 
 #[derive(Debug, Clone)]
@@ -15,6 +18,27 @@ pub(super) struct Target {
     pub(super) port: u16,
     /// Absolute URL, used for filter matching and logging.
     pub(super) url: String,
+}
+
+/// Bare host: IPv6 without brackets, lowercased.
+pub(super) fn bare_host(host: &str) -> String {
+    crate::net_guard::strip_brackets(host).to_ascii_lowercase()
+}
+
+/// Host form for a URL or a `Host` header. IPv6 literals regain brackets.
+pub(super) fn host_for_uri(host: &str) -> Cow<'_, str> {
+    if host.contains(':') && !host.starts_with('[') {
+        Cow::Owned(format!("[{host}]"))
+    } else {
+        Cow::Borrowed(host)
+    }
+}
+
+pub(super) fn origin_from_authority(authority: &Authority, default_port: u16) -> Origin {
+    Origin {
+        host: bare_host(authority.host()),
+        port: authority.port_u16().unwrap_or(default_port),
+    }
 }
 
 pub(super) fn resolve_target(
@@ -41,37 +65,47 @@ pub(super) fn resolve_target(
     // Absolute-form, which is what a well-behaved client sends to a proxy.
     if let Some(authority) = req.uri().authority() {
         let tls = req.uri().scheme_str() == Some("https");
-        let port = authority.port_u16().unwrap_or(if tls { 443 } else { 80 });
-        let host = authority.host().to_ascii_lowercase();
+        let origin = origin_from_authority(authority, if tls { 443 } else { 80 });
         return Some(Target {
-            url: build_url(tls, &host, port, path),
+            url: build_url(tls, &origin.host, origin.port, path),
             tls,
-            host,
-            port,
+            host: origin.host,
+            port: origin.port,
         });
     }
 
     // Origin-form with a Host header, as seen from transparently redirected
     // clients. Only plain HTTP can reach here.
     let host_header = req.headers().get(HOST)?.to_str().ok()?;
-    let authority: hyper::http::uri::Authority = host_header.parse().ok()?;
-    let host = authority.host().to_ascii_lowercase();
-    let port = authority.port_u16().unwrap_or(80);
+    let authority: Authority = host_header.parse().ok()?;
+    let origin = origin_from_authority(&authority, 80);
     Some(Target {
-        url: build_url(false, &host, port, path),
+        url: build_url(false, &origin.host, origin.port, path),
         tls: false,
-        host,
-        port,
+        host: origin.host,
+        port: origin.port,
     })
 }
 
 pub(super) fn build_url(tls: bool, host: &str, port: u16, path: &str) -> String {
     let scheme = if tls { "https" } else { "http" };
     let default_port = if tls { 443 } else { 80 };
+    let host = host_for_uri(host);
     if port == default_port {
         format!("{scheme}://{host}{path}")
     } else {
         format!("{scheme}://{host}:{port}{path}")
+    }
+}
+
+/// `Host` header value for the target. Default ports are omitted.
+pub(super) fn host_header(host: &str, port: u16, tls: bool) -> String {
+    let host = host_for_uri(host);
+    let default_port = if tls { 443 } else { 80 };
+    if port == default_port {
+        host.into_owned()
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -103,6 +137,23 @@ mod tests {
             build_url(true, "example.com", 8443, "/"),
             "https://example.com:8443/"
         );
+    }
+
+    #[test]
+    fn ipv6_urls_and_host_headers_are_bracketed() {
+        assert_eq!(build_url(false, "::1", 80, "/"), "http://[::1]/");
+        assert_eq!(build_url(true, "::1", 8443, "/"), "https://[::1]:8443/");
+        assert_eq!(host_header("::1", 80, false), "[::1]");
+        assert_eq!(host_header("::1", 8080, false), "[::1]:8080");
+        assert_eq!(bare_host("[::1]"), "::1");
+    }
+
+    #[test]
+    fn authority_host_keeps_ipv6_brackets() {
+        let authority: hyper::http::uri::Authority = "[::1]:443".parse().unwrap();
+        assert_eq!(authority.host(), "[::1]");
+        let literal: hyper::http::uri::Authority = "[2001:db8::1]".parse().unwrap();
+        assert_eq!(literal.host(), "[2001:db8::1]");
     }
 
     #[test]

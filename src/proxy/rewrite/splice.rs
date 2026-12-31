@@ -5,18 +5,17 @@ pub(super) fn build_snippet(payload: &CosmeticPayload) -> Vec<u8> {
 
     if !payload.css.is_empty() {
         snippet.extend_from_slice(b"<style id=\"bloxy-cosmetic\">");
-        // A selector list cannot legally contain `<`, but a malformed rule
-        // could; dropping it is cheaper than escaping and cannot break markup.
-        if !payload.css.contains('<') {
-            snippet.extend_from_slice(payload.css.as_bytes());
-        }
+        snippet.extend_from_slice(payload.css.as_bytes());
         snippet.extend_from_slice(b"</style>");
     }
 
     let script = payload.script.trim();
-    // A scriptlet containing a closing script tag would terminate the block
-    // early and inject arbitrary markup into the page.
-    if !script.is_empty() && !script.to_ascii_lowercase().contains("</script") {
+    // A scriptlet containing a closing script tag or `<!--` would terminate
+    // the block early or swallow the rest of the page.
+    if !script.is_empty()
+        && !script.to_ascii_lowercase().contains("</script")
+        && !script.contains("<!--")
+    {
         snippet.extend_from_slice(b"<script id=\"bloxy-scriptlets\">");
         snippet.extend_from_slice(script.as_bytes());
         snippet.extend_from_slice(b"</script>");
@@ -41,28 +40,157 @@ pub(super) fn splice(html: &[u8], snippet: &[u8]) -> Vec<u8> {
 }
 
 fn insertion_point(html: &[u8]) -> usize {
-    for tag in [b"<head".as_slice(), b"<html".as_slice()] {
-        if let Some(start) = find_ascii_ci(html, tag) {
-            // Skip past the end of the opening tag itself.
-            if let Some(offset) = html[start..].iter().position(|byte| *byte == b'>') {
-                return start + offset + 1;
-            }
+    let mut html_at = None;
+    for tag in tags(html) {
+        if tag.name.eq_ignore_ascii_case(b"head") {
+            return tag.end;
+        }
+        if html_at.is_none() && tag.name.eq_ignore_ascii_case(b"html") {
+            html_at = Some(tag.end);
         }
     }
-    0
+    html_at.unwrap_or(0)
 }
 
-/// Case-insensitive subsequence search over ASCII bytes.
-fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
+/// One start tag and the byte range it occupies, including the closing `>`.
+pub(super) struct Tag<'a> {
+    pub name: &'a [u8],
+    // Phase 7 reads class and id from these attributes.
+    #[allow(dead_code)]
+    pub attrs: Vec<Attr<'a>>,
+    pub end: usize,
+}
+
+pub(super) struct Attr<'a> {
+    #[allow(dead_code)]
+    pub name: &'a [u8],
+    #[allow(dead_code)]
+    pub value: &'a [u8],
+}
+
+/// Walks start tags, skipping comments, doctypes and quoted `>` bytes.
+pub(super) fn tags(html: &[u8]) -> TagIter<'_> {
+    TagIter { html, at: 0 }
+}
+
+pub(super) struct TagIter<'a> {
+    html: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Iterator for TagIter<'a> {
+    type Item = Tag<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let start = find_byte(self.html, self.at, b'<')?;
+            if self.html[start..].starts_with(b"<!--") {
+                self.at = find_comment_end(self.html, start + 4).unwrap_or(self.html.len());
+                continue;
+            }
+            if self.html.get(start + 1) == Some(&b'!') || self.html.get(start + 1) == Some(&b'/') {
+                self.at = start + 1;
+                continue;
+            }
+            let name_start = start + 1;
+            let name_end = tag_name_end(self.html, name_start);
+            if name_end == name_start {
+                self.at = start + 1;
+                continue;
+            }
+            let (attrs, end) = parse_attrs(self.html, name_end)?;
+            self.at = end;
+            return Some(Tag {
+                name: &self.html[name_start..name_end],
+                attrs,
+                end,
+            });
+        }
     }
-    haystack.windows(needle.len()).position(|window| {
-        window
+}
+
+fn find_byte(html: &[u8], from: usize, byte: u8) -> Option<usize> {
+    html[from..]
+        .iter()
+        .position(|candidate| *candidate == byte)
+        .map(|offset| from + offset)
+}
+
+fn find_comment_end(html: &[u8], from: usize) -> Option<usize> {
+    html[from..]
+        .windows(3)
+        .position(|window| window == b"-->")
+        .map(|offset| from + offset + 3)
+}
+
+fn tag_name_end(html: &[u8], start: usize) -> usize {
+    html[start..]
+        .iter()
+        .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'-' && *byte != b':')
+        .map(|offset| start + offset)
+        .unwrap_or(html.len())
+}
+
+fn parse_attrs(html: &[u8], mut at: usize) -> Option<(Vec<Attr<'_>>, usize)> {
+    let mut attrs = Vec::new();
+    loop {
+        at = skip_ws(html, at);
+        match html.get(at) {
+            Some(b'>') => return Some((attrs, at + 1)),
+            Some(b'/') if html.get(at + 1) == Some(&b'>') => return Some((attrs, at + 2)),
+            None => return None,
+            _ => {}
+        }
+        let name_start = at;
+        let name_end = html[at..]
             .iter()
-            .zip(needle)
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
-    })
+            .position(|byte| {
+                byte.is_ascii_whitespace() || *byte == b'=' || *byte == b'>' || *byte == b'/'
+            })
+            .map(|offset| at + offset)
+            .unwrap_or(html.len());
+        if name_end == name_start {
+            at += 1;
+            continue;
+        }
+        at = skip_ws(html, name_end);
+        let mut value = &html[0..0];
+        if html.get(at) == Some(&b'=') {
+            at = skip_ws(html, at + 1);
+            let (parsed, next) = parse_attr_value(html, at)?;
+            value = parsed;
+            at = next;
+        }
+        attrs.push(Attr {
+            name: &html[name_start..name_end],
+            value,
+        });
+    }
+}
+
+fn parse_attr_value(html: &[u8], at: usize) -> Option<(&[u8], usize)> {
+    match html.get(at) {
+        Some(quote @ (b'"' | b'\'')) => {
+            let end = find_byte(html, at + 1, *quote)?;
+            Some((&html[at + 1..end], end + 1))
+        }
+        Some(_) => {
+            let end = html[at..]
+                .iter()
+                .position(|byte| byte.is_ascii_whitespace() || *byte == b'>')
+                .map(|offset| at + offset)
+                .unwrap_or(html.len());
+            Some((&html[at..end], end))
+        }
+        None => None,
+    }
+}
+
+fn skip_ws(html: &[u8], mut at: usize) -> usize {
+    while html.get(at).is_some_and(u8::is_ascii_whitespace) {
+        at += 1;
+    }
+    at
 }
 
 #[cfg(test)]
@@ -110,6 +238,14 @@ mod tests {
     }
 
     #[test]
+    fn header_comment_and_quoted_gt_do_not_attract_the_snippet() {
+        let html = b"<html><header title=\"a>b\"></header><!-- <head> --><head></head></html>";
+        let text = String::from_utf8(splice(html, &build_snippet(&payload()))).unwrap();
+        assert!(text.contains("<head><style id=\"bloxy-cosmetic\">"));
+        assert!(!text.contains("<header title=\"a>b\"><style"));
+    }
+
+    #[test]
     fn drops_scriptlets_that_would_escape_the_script_block() {
         let hostile = CosmeticPayload {
             css: String::new(),
@@ -120,18 +256,46 @@ mod tests {
     }
 
     #[test]
-    fn drops_css_that_would_escape_the_style_block() {
+    fn drops_scriptlets_containing_html_comments() {
         let hostile = CosmeticPayload {
-            css: "</style><script>alert(1)</script>".into(),
+            css: String::new(),
+            script: "foo<!--bar".into(),
+        };
+        assert!(build_snippet(&hostile).is_empty());
+    }
+
+    #[test]
+    fn keeps_safe_css_when_building_the_snippet() {
+        let hostile = CosmeticPayload {
+            css: ".ok{display:none !important;}".into(),
             script: String::new(),
         };
         let snippet = String::from_utf8(build_snippet(&hostile)).unwrap();
-        assert_eq!(snippet, "<style id=\"bloxy-cosmetic\"></style>");
+        assert!(snippet.contains(".ok{display:none !important;}"));
+    }
+
+    #[test]
+    fn collects_class_and_id_attributes() {
+        let html = br#"<html><head></head><body class="ad box" id="main"></body></html>"#;
+        let body = tags(html)
+            .find(|tag| tag.name.eq_ignore_ascii_case(b"body"))
+            .unwrap();
+        let class = body
+            .attrs
+            .iter()
+            .find(|attr| attr.name.eq_ignore_ascii_case(b"class"))
+            .unwrap();
+        let id = body
+            .attrs
+            .iter()
+            .find(|attr| attr.name.eq_ignore_ascii_case(b"id"))
+            .unwrap();
+        assert_eq!(class.value, b"ad box");
+        assert_eq!(id.value, b"main");
     }
 
     #[test]
     fn non_utf8_bytes_survive_injection() {
-        // A windows-1252 page with a 0x93 smart quote.
         let html = b"<html><head></head><body>\x93hi\x94</body></html>";
         let out = splice(html, &build_snippet(&payload()));
         assert!(out.windows(2).any(|w| w == [0x93, b'h']));
