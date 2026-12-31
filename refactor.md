@@ -12,8 +12,8 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phases 0, 1, 2, 3 and 4 are done and are recorded in `history/`. The open work is Phase 5 under
-**Phases**. Read **Destination policy** under **Architecture** before starting
+Phases 0, 1, 2, 3, 4 and 5 are done and are recorded in `history/`. The open work is Phase 6 under
+**Phases**. Read **HTML rewriter** under **Architecture** before starting
 it: every phase step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
@@ -126,6 +126,8 @@ implementing agent may not.
 | Phase 1 startup validation | Startup refuses a config that fails `Config::validate`, except invalid domain and bypass entries, which are logged and ignored. A half-present CA is an error. | asked 2026-12-30 |
 | storage seam | All persistence goes through one `Store` trait in `src/store/`, with `FsStore` (disk) and `MemStore` (tests) and one contract suite run against both. Nothing outside `src/store/` calls `std::fs`. | asked |
 | outbound destinations | The proxy and the list downloader refuse loopback, unspecified, link-local (including `169.254.169.254`), multicast and broadcast addresses, and bloxy's own listeners. Private LAN ranges stay reachable unless `proxy.block_private_networks` is set; it defaults to `false`. The check runs on the resolved address that is then connected to. | asked |
+| opaque CONNECT dial | An opaque `CONNECT` is dialled through `net_guard` before the tunnel is answered, so a refused destination is `403` and an unreachable origin is `502`. | asked 2026-12-30 |
+| DNS upstream destinations | DNS TCP and UDP upstreams go through `net_guard`. Loopback upstreams stay allowed so a local resolver still works. Unspecified, link-local, multicast, broadcast, and bloxy's own listeners stay refused. | asked 2026-12-30 |
 | CONNECT ports | `CONNECT` is allowed only to ports in `proxy.allowed_connect_ports`, default `[443]`. | asked |
 | CONNECT filtering | A `CONNECT` that is tunnelled without interception is checked against the filter engine as `https://<host>[:port]/` with request type `other`, in addition to the domain blocklist. Only host-wide rules can match it. | request |
 | filtering scope | Filtering is made to do what a current uBlock Origin or AdGuard list expects, as far as a proxy can: generic cosmetic rules, scriptlets, procedural rules, rules for names that appear after load, `$redirect` and `$csp`, list directives, trusted lists, injected blocks that survive a page's `Content-Security-Policy`, HTML filters, `$replace`, and every other rule kind the adblock crate drops. The code base may grow for it. | request 2026-12-30 |
@@ -1217,9 +1219,9 @@ toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable
 images|none
 deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 in use
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate
-suite|cargo test --locked (139 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0, 1, 2, 3 and 4 done|5 (destination policy and DNS) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1; persistence through Store; Config.limits and Config::validate; outbound destination policy; strict DNS messages and TCP upstream
+suite|cargo test --locked (161 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0, 1, 2, 3, 4 and 5 done|6 (proxy hardening, rewriter, and connection reuse) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1417,10 +1419,11 @@ by a test at the start of the phase that depends on it:
 - Confirmed on 2026-12-30 against hyper 1.11.1: `header_read_timeout` needs
   `hyper_util::rt::TokioTimer`. A client that sent half a request line was disconnected after
   `limits.admin_header_timeout_secs`. Phase 6 still confirms the same for the proxy listener.
-- reqwest's `dns_resolver` hook is not called for a URL whose host is an IP literal, and
-  `Response::chunk()` is available without an extra feature (Phases 2 and 5).
-- A TCP socket connected to an address of the local machine reports the same IP as its local
-  and peer address on Linux, macOS and Windows (Phase 5, step 4 of **Destination policy**).
+- Confirmed on 2026-12-30 against reqwest 0.13.1: `dns_resolver` is not called for a URL whose
+  host is an IP literal. `Response::chunk()` is available without an extra feature (Phases 2 and 5).
+- Confirmed on 2026-12-30 on this Linux machine: a TCP socket connected to `127.0.0.1`, `::1`
+  and `192.168.9.168` reports the same IP as its local and peer address. CI still runs the
+  same test on macOS and Windows.
 - tokio's blocking pool grows to 512 threads by default, and axum's `Json` extractor stops at
   2 MiB by default (Phase 3, `S4`).
 - Browsers (Phase 7; checked by hand in a browser, since a unit test cannot show it): a CSS
@@ -1575,22 +1578,22 @@ today. Defaults of new limits were chosen by the planner and may be changed by J
 
 ## Line budget
 
-Measured with `wc -l` on 2026-12-30 after Phase 3. Files at 300 lines or above are listed.
+Measured with `wc -l` on 2026-12-30 after Phase 5. Files at 300 lines or above are listed.
 The hard limit is 1000; a file that reaches it is split to under 500.
 `scripts/check-lines.sh` warns at 500.
 
 | File | Lines |
 | --- | --- |
-| `src/state.rs` | 462 |
-| `src/web/assets/index.html` | 425 |
-| `src/config/validate.rs` | 410 |
+| `src/state.rs` | 492 |
+| `src/web/assets/index.html` | 439 |
+| `src/config/validate.rs` | 434 |
+| `src/net_guard.rs` | 430 |
 | `src/web/assets/style.css` | 408 |
 | `history/auth-plan.md` | 375 |
 | `src/web/assets/app.js` | 373 |
 | `src/auth/mod.rs` | 368 |
 | `src/store/fs.rs` | 357 |
-| `src/web/tests/config.rs` | 348 |
-| `src/dns.rs` | 338 |
+| `src/web/tests/config.rs` | 354 |
 | `src/web/tests/contract.rs` | 324 |
 | `src/auth/lockout.rs` | 303 |
 | `src/filter.rs` | 302 |
@@ -1674,6 +1677,8 @@ Not decisions. Each is a limit of standing between the browser and the network.
 | admin Host check | `/api/*` accepts an IP literal, `localhost`, `admin.tls_hostname` and `admin.allowed_hosts`. A browser that opens the interface as `http://nas.local:8081` needs that name in `admin.allowed_hosts`. |
 | edited DNS answers | An HTTPS or SVCB answer with `h3` removed no longer matches its DNSSEC signature. A client that validates signatures itself rejects it; `dns.strip_http3_hints` turns the edit off. |
 | `unverified` | Every item under "From knowledge of the libraries" in **Third-party behaviour**. Each is confirmed in the phase that first depends on it. Phase 0 measured the test, `rustfmt` and `clippy` baseline. |
+| DNS local upstreams | Loopback DNS upstreams stay allowed so a local resolver still works. The proxy and list downloader still refuse loopback. | asked 2026-12-30 |
+| first allowed address | `net_guard::connect` dials the first allowed resolved address and does not try the rest if that connect fails. | design |
 
 ### Open: not yet decided by Josh
 
@@ -1689,7 +1694,7 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phases 0, 1, 2, 3 and 4 are finished. Each has a row here and a file in `history/` holding its plan
+Phases 0, 1, 2, 3, 4 and 5 are finished. Each has a row here and a file in `history/` holding its plan
 section as it was worked and its progress log.
 
 | phase | what it covered | record |
@@ -1699,6 +1704,7 @@ section as it was worked and its progress log.
 | 2 | shared state, host matching, stats, lists | `history/phase-02-state-and-lists.md` |
 | 3 | credentials, lockout, admin listener | `history/phase-03-admin-hardening.md` |
 | 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
+| 5 | destination policy and DNS | `history/phase-05-net-guard-dns.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1712,40 +1718,6 @@ Phases 7 to 17, except that Phase 19 uses the rule tables of Phase 14, and may b
 earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
-
-Phase 5 adds the destination policy and makes the DNS server strict. It builds on
-`Config::validate` and the limits of Phase 1. The design is in **Destination policy** under
-**Architecture** and the DNS rows of **Decisions**. It touches `src/proxy/`, `src/lists.rs`
-and `src/dns.rs`.
-
-### Phase 5: destination policy and DNS `[ ]`
-
-Files: new `src/net_guard.rs`, `src/proxy/testkit.rs`, `src/dns/mod.rs`, `src/dns/handle.rs`,
-`src/dns/forward.rs`; changed `src/proxy/upstream.rs`, `src/proxy/connect.rs`,
-`src/proxy/forward.rs`, `src/proxy/headers.rs`, `src/proxy/mod.rs`, `src/lists.rs`,
-`src/state.rs`, `src/config/mod.rs`, `src/config/limits.rs`, `src/config/validate.rs`,
-`src/web/assets/index.html`, `docs/proxy.md`, `docs/dns.md`, `docs/deploy.md`, `README.md`;
-removed `src/dns.rs`.
-
-Reuse: `Upstream::connect` and `tunnel` as the only two dial sites; `lists::client` as the only
-reqwest client; `blocked_response` as the base of `response_skeleton`; `forward_once` for the
-UDP path; `proxy::body::simple` for refusals; `Stats::record_blocked` for refused
-destinations. New config keys are the Phase 5 rows of **Configuration**. No new dependency.
-
-1. `[ ]` Confirm the assumptions this phase rests on with tests written first: a socket connected to this machine's own address reports equal local and peer IPs; reqwest does not call `dns_resolver` for an IP-literal URL. Record the results in **Progress log**; if either is false, stop and ask Josh.
-2. `[ ]` `src/net_guard.rs` (`S1`): `classify`, `NetPolicy`, and `connect` as designed, with `limits.connect_timeout_secs`. `Upstream::connect` and `tunnel` call it; a refusal is `403` with a blocked event whose reason is `destination policy`. `rg "TcpStream::connect" src` then finds only `net_guard.rs` and tests.
-3. `[ ]` Loop guard (`S1`): forwarded requests carry the `Via` token; a request that arrives with it is `508`.
-4. `[ ]` List downloads (`S1`): `lists::client` gets the resolver that applies `classify` and a redirect policy (HTTP and HTTPS only, IP-literal hosts classified, at most 5 hops).
-5. `[ ]` `proxy.block_private_networks` in the config, the Proxy tab and `docs/deploy.md`.
-6. `[ ]` Split `src/dns.rs` into `src/dns/` by moving code: listeners in `mod.rs`, `handle_query`, `blocked_response` and `servfail` in `handle.rs`, `forward` and `forward_once` in `forward.rs`.
-7. `[ ]` `S6` (DNS), `D5`: drop messages with the response bit; NOTIMP for other opcodes; FORMERR unless there is exactly one question; `response_skeleton(&request, code)` used by the blocked answer, SERVFAIL, NOTIMP and FORMERR, so SERVFAIL echoes EDNS and no longer re-parses the query.
-8. `[ ]` `P9`: `forward` takes the client's transport; TCP queries go to each upstream over TCP with the two-byte length prefix and the same timeout.
-9. `[ ]` `B2` (DNS part), `S6`: the UDP receive buffer is sized from the query's EDNS payload size (512 without EDNS); the TCP handler allocates each frame by its length prefix; a semaphore of `limits.dns_max_inflight` covers UDP work (a query that finds it full is dropped and counted); TCP connections are capped and closed after `limits.dns_tcp_idle_secs` without a complete frame.
-10. `[ ]` Tests: a table for `classify` including mapped and unique-local IPv6; `connect` refuses loopback, `169.254.169.254`, and a name the test resolver points at `127.0.0.1`, and reaches a private address unless the flag is set; the self-connection refusal; `508` on a looped request; a list redirect to loopback fails; each DNS policy row; SERVFAIL carries the OPT record; a TCP client gets a 3000-byte answer from a fake TCP upstream; a truncated UDP answer is relayed; the in-flight cap. Proxy tests use `src/proxy/testkit.rs` (a local origin server and a policy that allows loopback).
-11. `[ ]` Documentation: `docs/proxy.md`, `docs/dns.md`, `docs/deploy.md`; the README's "Pointing clients at it" and "Limitations" (upstream DNS now also uses TCP); update **Gaps** here.
-12. `[ ]` Check by hand: `curl -x http://127.0.0.1:8080 http://127.0.0.1:8081/` gives `403`; the same for `http://169.254.169.254/` and, with `proxy.listen` on a LAN address, for that address and port; a host on the LAN is reachable, and is refused after ticking the new box; `dig +tcp @127.0.0.1 -p 5353 DNSKEY org` returns a full answer; `dig @127.0.0.1 -p 5353 example.com` still works; a blocked event with reason `destination policy` appears in the interface.
-13. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-05-net-guard-dns.md` and add one row to the table under **Phases**.
-14. `[ ]` Commit: `net: outbound destination policy; dns: strict messages and TCP upstream`.
 
 Phase 6 hardens the proxy, fixes the HTML rewriter, and removes the remaining bottlenecks. It
 builds on `net_guard` (Phase 5), the bypass set (Phase 2) and the limits (Phase 1). The design
@@ -1770,7 +1742,7 @@ buffer; moka, already a dependency, for coalescing. New config keys are the Phas
 
 1. `[ ]` Confirm with a test written first that `Authority::host()` keeps IPv6 brackets (`P5`). Record the result; if it is false, `P5` is smaller than described and step 4 shrinks to the `build_url` and `Host` cases.
 2. `[ ]` `S2`: `proxy.allowed_connect_ports` (config, validation, a numeric list field in the Proxy tab); a `CONNECT` to another port is `403`. A tunnelled `CONNECT` is checked with `FilterEngine::check("https://<host>[:port]/", same, "other", "CONNECT")` and a block is `403` with the rule in the event.
-3. `[ ]` `P10` (tunnel): in tunnel mode dial through `net_guard` before answering; answer `200` only after the connection exists, else `403`, `502` or `504`.
+3. `[ ]` `P10` (tunnel): Phase 5 already dials through `net_guard` before answering and returns `403` or `502`. Add `504` when the connect timeout fires, and keep the same order for any remaining tunnel path.
 4. `[ ]` `P5`: `target.rs` strips brackets and lowercases once; `build_url` and the `Host` writer add brackets for IPv6; the CA, the TLS server name and the dialer receive the bare host.
 5. `[ ]` `S9`: `build_outbound` always writes `Host` from the target.
 6. `[ ]` `S6` (proxy): connection semaphore; header timeout through `http1_server()`; timeouts on the client TLS handshake and on the origin's response head (`504`); tunnels and upgraded streams close after `limits.proxy_tunnel_idle_secs` with no bytes in either direction.

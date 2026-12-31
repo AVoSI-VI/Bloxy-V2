@@ -10,6 +10,7 @@ use tokio_rustls::TlsAcceptor;
 use super::body::{empty_body, simple, ProxyBody};
 use super::target::Origin;
 use super::Session;
+use crate::net_guard::ConnectFailure;
 
 // ---------------------------------------------------------------- CONNECT
 
@@ -17,6 +18,13 @@ pub(super) async fn handle_connect(
     req: Request<Incoming>,
     session: Arc<Session>,
 ) -> Response<ProxyBody> {
+    if super::headers::has_via_token(&req, &session.proxy.state.via_token) {
+        return simple(
+            StatusCode::LOOP_DETECTED,
+            "bloxy refused a request that already passed through this instance",
+        );
+    }
+
     let Some(authority) = req.uri().authority().cloned() else {
         return simple(StatusCode::BAD_REQUEST, "CONNECT requires an authority");
     };
@@ -35,6 +43,28 @@ pub(super) async fn handle_connect(
 
     let intercept =
         state.config().proxy.mitm_enabled && port == 443 && !state.bypass().is_blocked(&host);
+
+    // Opaque tunnels dial before answering so a refused destination can be 403.
+    // Intercepted HTTPS still answers first; the inner request is checked when
+    // `Upstream::connect` runs.
+    let tunnel_stream = if intercept {
+        None
+    } else {
+        let timeout = state.config().limits.connect_timeout();
+        match state.proxy_policy().connect(&host, port, timeout).await {
+            Ok(stream) => Some(stream),
+            Err(ConnectFailure::Refused) => {
+                return super::blocked_by_policy(
+                    session.as_ref(),
+                    &format!("CONNECT {host}:{port}"),
+                );
+            }
+            Err(ConnectFailure::Failed(error)) => {
+                tracing::debug!(%host, %error, "CONNECT origin dial failed");
+                return simple(StatusCode::BAD_GATEWAY, "bloxy could not reach the origin");
+            }
+        }
+    };
 
     // The tunnel only exists after this response is written, so the rest runs
     // on the upgraded connection.
@@ -59,7 +89,7 @@ pub(super) async fn handle_connect(
             )
             .await
         } else {
-            tunnel(io, &host, port).await
+            tunnel(io, tunnel_stream.expect("opaque tunnel dialled first")).await
         };
 
         if let Err(error) = result {
@@ -71,15 +101,10 @@ pub(super) async fn handle_connect(
 }
 
 /// Relays bytes between the client and the origin without inspecting them.
-async fn tunnel<I>(mut io: I, host: &str, port: u16) -> Result<()>
+async fn tunnel<I>(mut io: I, mut origin: TcpStream) -> Result<()>
 where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let mut origin = TcpStream::connect((host, port))
-        .await
-        .with_context(|| format!("connecting to {host}:{port}"))?;
-    origin.set_nodelay(true).ok();
-
     tokio::io::copy_bidirectional(&mut io, &mut origin)
         .await
         .context("relaying tunnel bytes")?;

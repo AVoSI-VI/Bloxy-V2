@@ -177,6 +177,30 @@ impl LimitsConfig {
             CERT_CACHE_TTL_SECS_MIN,
             CERT_CACHE_TTL_SECS_MAX,
         )?;
+        bound_u64(
+            "limits.connect_timeout_secs",
+            self.connect_timeout_secs,
+            CONNECT_TIMEOUT_SECS_MIN,
+            CONNECT_TIMEOUT_SECS_MAX,
+        )?;
+        bound_usize(
+            "limits.dns_max_inflight",
+            self.dns_max_inflight,
+            DNS_MAX_INFLIGHT_MIN,
+            DNS_MAX_INFLIGHT_MAX,
+        )?;
+        bound_usize(
+            "limits.dns_tcp_max_connections",
+            self.dns_tcp_max_connections,
+            DNS_TCP_MAX_CONNECTIONS_MIN,
+            DNS_TCP_MAX_CONNECTIONS_MAX,
+        )?;
+        bound_u64(
+            "limits.dns_tcp_idle_secs",
+            self.dns_tcp_idle_secs,
+            DNS_TCP_IDLE_SECS_MIN,
+            DNS_TCP_IDLE_SECS_MAX,
+        )?;
         Ok(())
     }
 }

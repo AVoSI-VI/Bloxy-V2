@@ -14,10 +14,10 @@ use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::ServerName;
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use super::ProxyBody;
+use crate::net_guard::{ConnectFailure, NetPolicy};
 
 /// Identifies an origin connection: scheme plus authority.
 type ConnectionKey = (bool, String, u16);
@@ -48,7 +48,9 @@ impl Upstream {
         host: &str,
         port: u16,
         request: Request<ProxyBody>,
-    ) -> Result<Response<Incoming>> {
+        policy: &NetPolicy,
+        timeout: std::time::Duration,
+    ) -> std::result::Result<Response<Incoming>, ConnectFailure> {
         let key: ConnectionKey = (use_tls, host.to_ascii_lowercase(), port);
         let mut active = self.active.lock().await;
 
@@ -57,7 +59,7 @@ impl Upstream {
             .is_some_and(|conn| conn.key == key && !conn.sender.is_closed());
 
         if !reusable {
-            let sender = self.connect(use_tls, host, port).await?;
+            let sender = self.connect(use_tls, host, port, policy, timeout).await?;
             *active = Some(Active {
                 key: key.clone(),
                 sender,
@@ -65,16 +67,15 @@ impl Upstream {
         }
 
         let conn = active.as_mut().expect("connection was just established");
-        conn.sender
-            .ready()
-            .await
-            .with_context(|| format!("upstream {host}:{port} closed before the request"))?;
+        conn.sender.ready().await.map_err(|error| {
+            ConnectFailure::Failed(anyhow::anyhow!(
+                "upstream {host}:{port} closed before the request: {error}"
+            ))
+        })?;
 
-        let response = conn
-            .sender
-            .send_request(request)
-            .await
-            .with_context(|| format!("sending request to {host}:{port}"))?;
+        let response = conn.sender.send_request(request).await.map_err(|error| {
+            ConnectFailure::Failed(anyhow::anyhow!("sending request to {host}:{port}: {error}"))
+        })?;
 
         // The response head has arrived; the body streams via the connection
         // task, so the next request need not wait on it here.
@@ -87,23 +88,28 @@ impl Upstream {
         use_tls: bool,
         host: &str,
         port: u16,
-    ) -> Result<SendRequest<ProxyBody>> {
-        let tcp = TcpStream::connect((host, port))
-            .await
-            .with_context(|| format!("connecting to {host}:{port}"))?;
-        tcp.set_nodelay(true).ok();
+        policy: &NetPolicy,
+        timeout: std::time::Duration,
+    ) -> std::result::Result<SendRequest<ProxyBody>, ConnectFailure> {
+        let tcp = policy.connect(host, port, timeout).await?;
 
         if use_tls {
-            let name = ServerName::try_from(host.to_string())
-                .with_context(|| format!("{host} is not a valid TLS server name"))?;
-            let stream = self
-                .tls
-                .connect(name, tcp)
+            let bare = crate::net_guard::strip_brackets(host);
+            let name = ServerName::try_from(bare.to_string()).map_err(|error| {
+                ConnectFailure::Failed(anyhow::anyhow!(
+                    "{host} is not a valid TLS server name: {error}"
+                ))
+            })?;
+            let stream = self.tls.connect(name, tcp).await.map_err(|error| {
+                ConnectFailure::Failed(anyhow::anyhow!("TLS handshake with {host}:{port}: {error}"))
+            })?;
+            handshake(TokioIo::new(stream))
                 .await
-                .with_context(|| format!("TLS handshake with {host}:{port}"))?;
-            handshake(TokioIo::new(stream)).await
+                .map_err(ConnectFailure::Failed)
         } else {
-            handshake(TokioIo::new(tcp)).await
+            handshake(TokioIo::new(tcp))
+                .await
+                .map_err(ConnectFailure::Failed)
         }
     }
 }

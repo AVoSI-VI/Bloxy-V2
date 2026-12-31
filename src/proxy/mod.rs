@@ -13,6 +13,10 @@ mod forward;
 mod headers;
 mod rewrite;
 mod target;
+#[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
+mod tests;
 mod upstream;
 
 use std::convert::Infallible;
@@ -54,7 +58,11 @@ pub async fn serve(state: Arc<AppState>) -> Result<()> {
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("binding proxy listener on {listen}"))?;
+    serve_on(listener, state).await
+}
 
+pub async fn serve_on(listener: TcpListener, state: Arc<AppState>) -> Result<()> {
+    let listen = listener.local_addr().unwrap_or(state.config().proxy.listen);
     tracing::info!(address = %listen, "proxy listening");
 
     let proxy = Arc::new(Proxy {
@@ -120,5 +128,18 @@ fn blocked_by_domain(session: &Session, client_ip: &str, target: &str) -> Respon
     body::simple(
         hyper::StatusCode::FORBIDDEN,
         "blocked by bloxy (domain blocklist)",
+    )
+}
+
+fn blocked_by_policy(session: &Session, target: &str) -> Response<ProxyBody> {
+    session.proxy.state.stats.record_blocked(
+        Source::Proxy,
+        &session.client.ip().to_string(),
+        target,
+        "destination policy",
+    );
+    body::simple(
+        hyper::StatusCode::FORBIDDEN,
+        "blocked by bloxy (destination policy)",
     )
 }

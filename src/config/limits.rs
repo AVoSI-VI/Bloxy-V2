@@ -54,6 +54,10 @@ pub const DEFAULT_ADMIN_HEADER_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_MAX_BUFFERED_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_CERT_CACHE_HOSTS: u64 = 4096;
 pub const DEFAULT_CERT_CACHE_TTL_SECS: u64 = 60 * 60 * 24;
+pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
+pub const DEFAULT_DNS_MAX_INFLIGHT: usize = 1024;
+pub const DEFAULT_DNS_TCP_MAX_CONNECTIONS: usize = 256;
+pub const DEFAULT_DNS_TCP_IDLE_SECS: u64 = 10;
 
 /// Inclusive bounds checked by [`super::Config::validate`].
 pub const LIST_FETCH_CONCURRENCY_MIN: usize = 1;
@@ -89,6 +93,14 @@ pub const CERT_CACHE_TTL_SECS_MIN: u64 = 60;
 pub const CERT_CACHE_TTL_SECS_MAX: u64 = 7 * 24 * 60 * 60;
 pub const UPSTREAM_TIMEOUT_MS_MIN: u64 = 1;
 pub const UPSTREAM_TIMEOUT_MS_MAX: u64 = 60_000;
+pub const CONNECT_TIMEOUT_SECS_MIN: u64 = 1;
+pub const CONNECT_TIMEOUT_SECS_MAX: u64 = 120;
+pub const DNS_MAX_INFLIGHT_MIN: usize = 1;
+pub const DNS_MAX_INFLIGHT_MAX: usize = 65_536;
+pub const DNS_TCP_MAX_CONNECTIONS_MIN: usize = 1;
+pub const DNS_TCP_MAX_CONNECTIONS_MAX: usize = 4096;
+pub const DNS_TCP_IDLE_SECS_MIN: u64 = 1;
+pub const DNS_TCP_IDLE_SECS_MAX: u64 = 300;
 
 /// Runtime tunables. Missing fields keep today's constants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +138,14 @@ pub struct LimitsConfig {
     pub cert_cache_hosts: u64,
     #[serde(default = "default_cert_cache_ttl_secs")]
     pub cert_cache_ttl_secs: u64,
+    #[serde(default = "default_connect_timeout_secs")]
+    pub connect_timeout_secs: u64,
+    #[serde(default = "default_dns_max_inflight")]
+    pub dns_max_inflight: usize,
+    #[serde(default = "default_dns_tcp_max_connections")]
+    pub dns_tcp_max_connections: usize,
+    #[serde(default = "default_dns_tcp_idle_secs")]
+    pub dns_tcp_idle_secs: u64,
 }
 
 impl Default for LimitsConfig {
@@ -147,6 +167,10 @@ impl Default for LimitsConfig {
             max_buffered_body_bytes: DEFAULT_MAX_BUFFERED_BODY_BYTES,
             cert_cache_hosts: DEFAULT_CERT_CACHE_HOSTS,
             cert_cache_ttl_secs: DEFAULT_CERT_CACHE_TTL_SECS,
+            connect_timeout_secs: DEFAULT_CONNECT_TIMEOUT_SECS,
+            dns_max_inflight: DEFAULT_DNS_MAX_INFLIGHT,
+            dns_tcp_max_connections: DEFAULT_DNS_TCP_MAX_CONNECTIONS,
+            dns_tcp_idle_secs: DEFAULT_DNS_TCP_IDLE_SECS,
         }
     }
 }
@@ -174,6 +198,14 @@ impl LimitsConfig {
 
     pub fn cert_cache_ttl(&self) -> Duration {
         Duration::from_secs(self.cert_cache_ttl_secs)
+    }
+
+    pub fn connect_timeout(&self) -> Duration {
+        Duration::from_secs(self.connect_timeout_secs)
+    }
+
+    pub fn dns_tcp_idle(&self) -> Duration {
+        Duration::from_secs(self.dns_tcp_idle_secs)
     }
 }
 
@@ -224,4 +256,16 @@ fn default_cert_cache_hosts() -> u64 {
 }
 fn default_cert_cache_ttl_secs() -> u64 {
     DEFAULT_CERT_CACHE_TTL_SECS
+}
+fn default_connect_timeout_secs() -> u64 {
+    DEFAULT_CONNECT_TIMEOUT_SECS
+}
+fn default_dns_max_inflight() -> usize {
+    DEFAULT_DNS_MAX_INFLIGHT
+}
+fn default_dns_tcp_max_connections() -> usize {
+    DEFAULT_DNS_TCP_MAX_CONNECTIONS
+}
+fn default_dns_tcp_idle_secs() -> u64 {
+    DEFAULT_DNS_TCP_IDLE_SECS
 }

@@ -17,8 +17,9 @@ On Windows the mode bits above have no effect. Restricting the data directory
 to the current user is Phase 21 (`icacls`). Until then, keep the directory
 readable only by the account that runs bloxy.
 
-A `config.json` written by this version includes a `limits` object. An older
-binary rejects that key, so a downgrade needs the `limits` object removed.
+A `config.json` written by this version includes a `limits` object and
+`proxy.block_private_networks`. An older binary rejects unknown keys, so a
+downgrade needs those keys removed.
 
 ## `config.json` keys
 
@@ -28,6 +29,7 @@ binary rejects that key, so a downgrade needs the `limits` object removed.
 | `proxy.listen` | `127.0.0.1:8080` | restart to apply |
 | `proxy.mitm_enabled` | `true` | intercept HTTPS |
 | `proxy.mitm_bypass` | `[]` | hosts never intercepted, subdomains included; a leading dot is ignored |
+| `proxy.block_private_networks` | `false` | also refuse private LAN destinations; loopback, link-local and bloxy's own listeners are always refused |
 | `dns.enabled` | `true` | |
 | `dns.listen` | `127.0.0.1:5353` | UDP and TCP; restart to apply |
 | `dns.upstreams` | `1.1.1.1:53`, `9.9.9.9:53` | tried in order; must not equal `dns.listen`, use port 0, or be unspecified |
@@ -76,6 +78,10 @@ untouched. Missing keys keep the defaults.
 | `limits.max_buffered_body_bytes` | `16777216` | 65536–268435456 | largest response body the rewriter buffers |
 | `limits.cert_cache_hosts` | `4096` | 1–100000 | minted-certificate cache |
 | `limits.cert_cache_ttl_secs` | `86400` | 60–604800 | minted-certificate cache lifetime |
+| `limits.connect_timeout_secs` | `10` | 1–120 | outbound TCP connect |
+| `limits.dns_max_inflight` | `1024` | 1–65536 | DNS queries being answered at once |
+| `limits.dns_tcp_max_connections` | `256` | 1–4096 | DNS TCP client ceiling |
+| `limits.dns_tcp_idle_secs` | `10` | 1–300 | DNS TCP idle timeout without a complete frame |
 
 ## Build constants
 

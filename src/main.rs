@@ -9,6 +9,7 @@ mod domains;
 mod error;
 mod filter;
 mod lists;
+mod net_guard;
 mod proxy;
 mod state;
 mod stats;

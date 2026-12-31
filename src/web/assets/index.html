@@ -258,6 +258,20 @@
             pin certificates.
           </p>
         </div>
+        <div class="field">
+          <label for="block-private">
+            <input
+              type="checkbox"
+              id="block-private"
+              data-config="proxy.block_private_networks"
+            />
+            Block private networks
+          </label>
+          <p class="hint">
+            Loopback, link-local and this machine's own listeners are always
+            refused. Tick this to refuse LAN addresses as well.
+          </p>
+        </div>
 
         <h2>Certificate authority</h2>
         <p class="hint">

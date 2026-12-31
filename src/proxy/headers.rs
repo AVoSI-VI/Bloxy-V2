@@ -85,6 +85,27 @@ pub(super) fn header_contains<T>(
         .is_some_and(|value| value.to_ascii_lowercase().contains(needle))
 }
 
+/// True when any `Via` header already carries this instance's token.
+pub(super) fn has_via_token<T>(req: &Request<T>, token: &str) -> bool {
+    req.headers()
+        .get_all(hyper::header::VIA)
+        .iter()
+        .any(|value| {
+            value
+                .to_str()
+                .map(|text| text.split(',').any(|part| part.contains(token)))
+                .unwrap_or(false)
+        })
+}
+
+/// Appends this instance's `Via` token, leaving any existing `Via` values.
+pub(super) fn append_via(headers: &mut hyper::HeaderMap, token: &str) {
+    let value = format!("1.1 {token}");
+    if let Ok(parsed) = hyper::header::HeaderValue::from_str(&value) {
+        headers.append(hyper::header::VIA, parsed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

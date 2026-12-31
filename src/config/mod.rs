@@ -32,6 +32,9 @@ pub struct ProxyConfig {
     /// Hosts that are always tunnelled without interception. Entries match the
     /// host itself and any subdomain of it. Useful for certificate-pinned apps.
     pub mitm_bypass: Vec<String>,
+    /// When true, private LAN destinations are refused as well as loopback,
+    /// link-local and bloxy's own listeners.
+    pub block_private_networks: bool,
 }
 
 impl Default for ProxyConfig {
@@ -41,6 +44,7 @@ impl Default for ProxyConfig {
             listen: "127.0.0.1:8080".parse().unwrap(),
             mitm_enabled: true,
             mitm_bypass: Vec::new(),
+            block_private_networks: false,
         }
     }
 }

@@ -283,7 +283,7 @@ async fn list_body_over_the_cap_fails_without_reading_the_whole_stream() {
         list_fetch_timeout_secs: 5,
         ..crate::config::LimitsConfig::default()
     };
-    let http = crate::lists::client(&limits);
+    let http = crate::lists::client_for_tests(&limits);
     let sources = [ListSource {
         name: "huge".into(),
         url: url.clone(),
@@ -293,7 +293,13 @@ async fn list_body_over_the_cap_fails_without_reading_the_whole_stream() {
     let started = std::time::Instant::now();
     let statuses = tokio::time::timeout(
         Duration::from_secs(4),
-        crate::lists::refresh(&http, store.clone(), &sources, &limits),
+        crate::lists::refresh(
+            &http,
+            store.clone(),
+            &sources,
+            &limits,
+            &crate::net_guard::NetPolicy::allowing_loopback(Vec::new()),
+        ),
     )
     .await
     .expect("refresh waited for the rest of the body");

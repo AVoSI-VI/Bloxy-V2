@@ -30,6 +30,9 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub started: OffsetDateTime,
     pub auth: AuthState,
+    pub via_token: String,
+    proxy_policy: Arc<crate::net_guard::NetPolicy>,
+    dns_policy: Arc<crate::net_guard::NetPolicy>,
 
     config: RwLock<Arc<Config>>,
     filter: RwLock<Arc<FilterEngine>>,
@@ -128,15 +131,26 @@ impl AppState {
             &config.limits,
         )?);
         let bypass = domains::compile_bypass(&config.proxy.mitm_bypass);
+        let ports = crate::net_guard::listener_ports(&config);
+        #[cfg(not(test))]
+        let proxy_policy =
+            crate::net_guard::NetPolicy::new(config.proxy.block_private_networks, ports.clone());
+        #[cfg(test)]
+        let proxy_policy = crate::net_guard::NetPolicy::allowing_loopback(ports.clone());
+        let dns_policy = crate::net_guard::NetPolicy::for_dns(ports);
+        let http = lists::client(&config.limits, proxy_policy.clone());
 
         Ok(Arc::new(Self {
             list_status: RwLock::new(ListStatuses {
                 dns: lists::statuses(store.as_ref(), &config.dns.blocklists),
                 filters: lists::statuses(store.as_ref(), &config.filtering.lists),
             }),
-            http: lists::client(&config.limits),
+            http,
             stats: Stats::new(clock.clone(), config.limits.max_events),
             started: clock.now_utc(),
+            via_token: format!("bloxy-{}", crate::ca::hex(&rand::random::<[u8; 8]>())),
+            proxy_policy,
+            dns_policy,
             bypass: RwLock::new(Arc::new(bypass)),
             config: RwLock::new(Arc::new(config)),
             filter: RwLock::new(Arc::new(FilterEngine::empty())),
@@ -155,6 +169,14 @@ impl AppState {
 
     pub fn config(&self) -> Arc<Config> {
         self.config.read().clone()
+    }
+
+    pub fn proxy_policy(&self) -> Arc<crate::net_guard::NetPolicy> {
+        self.proxy_policy.clone()
+    }
+
+    pub fn dns_policy(&self) -> Arc<crate::net_guard::NetPolicy> {
+        self.dns_policy.clone()
     }
 
     pub fn filter(&self) -> Arc<FilterEngine> {
@@ -195,6 +217,11 @@ impl AppState {
 
         let sources = next.list_sources();
         let next = Arc::new(next);
+        self.proxy_policy
+            .set_block_private(next.proxy.block_private_networks);
+        let ports = crate::net_guard::listener_ports(&next);
+        self.proxy_policy.set_listener_ports(ports.clone());
+        self.dns_policy.set_listener_ports(ports);
         *self.config.write() = next.clone();
 
         let store = self.store.clone();
@@ -221,11 +248,13 @@ impl AppState {
     /// Downloads every enabled list, then rebuilds.
     pub async fn refresh_lists(&self) {
         let config = self.config();
+        let policy = self.proxy_policy();
         let dns = lists::refresh(
             &self.http,
             self.store.clone(),
             &config.dns.blocklists,
             &config.limits,
+            &policy,
         )
         .await;
         let filters = lists::refresh(
@@ -233,6 +262,7 @@ impl AppState {
             self.store.clone(),
             &config.filtering.lists,
             &config.limits,
+            &policy,
         )
         .await;
         self.remember_refresh_results(&dns);

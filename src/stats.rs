@@ -44,6 +44,7 @@ pub struct Stats {
     pub dns_blocked: AtomicU64,
     pub http_requests: AtomicU64,
     pub http_blocked: AtomicU64,
+    pub dns_dropped: AtomicU64,
     events: Mutex<VecDeque<Event>>,
     clock: Arc<dyn Clock>,
     max_events: usize,
@@ -56,6 +57,7 @@ impl Stats {
             dns_blocked: AtomicU64::new(0),
             http_requests: AtomicU64::new(0),
             http_blocked: AtomicU64::new(0),
+            dns_dropped: AtomicU64::new(0),
             events: Mutex::new(VecDeque::new()),
             clock,
             max_events,
@@ -64,6 +66,10 @@ impl Stats {
 
     /// Counts an allowed request. Callers must not format the client address
     /// or target: allowed events are not logged.
+    pub fn record_dns_drop(&self) {
+        self.dns_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn record_allowed(&self, source: Source) {
         match source {
             Source::Dns => {

@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::clock::rfc3339;
 use crate::config::{LimitsConfig, ListSource};
+use crate::net_guard::{check_url_literal, NetPolicy, PolicyResolver};
 use crate::store::Store;
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,12 +28,28 @@ pub struct ListStatus {
     pub error: Option<String>,
 }
 
-pub fn client(limits: &LimitsConfig) -> reqwest::Client {
+pub fn client(limits: &LimitsConfig, policy: std::sync::Arc<NetPolicy>) -> reqwest::Client {
+    let redirect_policy = policy.clone();
     reqwest::Client::builder()
         .timeout(limits.list_fetch_timeout())
         .user_agent(concat!("bloxy/", env!("CARGO_PKG_VERSION")))
+        .dns_resolver(PolicyResolver::new(policy.clone()))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > 5 {
+                return attempt.error("too many redirects");
+            }
+            if let Err(error) = check_url_literal(&redirect_policy, attempt.url()) {
+                return attempt.error(error.to_string());
+            }
+            attempt.follow()
+        }))
         .build()
         .expect("static reqwest client configuration is valid")
+}
+
+#[cfg(test)]
+pub fn client_for_tests(limits: &LimitsConfig) -> reqwest::Client {
+    client(limits, NetPolicy::allowing_loopback(Vec::new()))
 }
 
 /// Downloads every enabled source into the cache. Disabled sources are left
@@ -42,12 +59,13 @@ pub async fn refresh(
     store: Arc<dyn Store>,
     sources: &[ListSource],
     limits: &LimitsConfig,
+    policy: &NetPolicy,
 ) -> Vec<ListStatus> {
     // Built as a plain loop rather than `.map()`: a closure returning a
     // borrowing future cannot be inferred as higher-ranked here.
     let mut pending = Vec::with_capacity(sources.len());
     for source in sources {
-        pending.push(refresh_one(http, store.clone(), source, limits));
+        pending.push(refresh_one(http, store.clone(), source, limits, policy));
     }
 
     stream::iter(pending)
@@ -61,12 +79,13 @@ async fn refresh_one(
     store: Arc<dyn Store>,
     source: &ListSource,
     limits: &LimitsConfig,
+    policy: &NetPolicy,
 ) -> ListStatus {
     if !source.enabled {
         return status(store.as_ref(), source, None);
     }
 
-    match fetch_one(http, store.clone(), source, limits).await {
+    match fetch_one(http, store.clone(), source, limits, policy).await {
         Ok(()) => status(store.as_ref(), source, None),
         Err(error) => {
             tracing::warn!(url = %source.url, %error, "list refresh failed");
@@ -80,7 +99,12 @@ async fn fetch_one(
     store: Arc<dyn Store>,
     source: &ListSource,
     limits: &LimitsConfig,
+    policy: &NetPolicy,
 ) -> anyhow::Result<()> {
+    let parsed = url::Url::parse(&source.url).context("list URL")?;
+    // IP-literal URLs skip the resolver, so classify them here as well.
+    check_url_literal(policy, &parsed)?;
+
     let mut response = http.get(&source.url).send().await?.error_for_status()?;
 
     if let Some(length) = response.content_length() {

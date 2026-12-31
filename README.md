@@ -140,6 +140,11 @@ being made at all, and is what protects devices that cannot use a proxy. Proxy
 filtering alone gives per-URL and per-element precision. Running both means a
 blocked domain is refused at whichever layer the client reaches first.
 
+The proxy will not open a connection to loopback, link-local addresses such as
+`169.254.169.254`, or bloxy's own listeners. Private LAN hosts stay reachable
+unless **Block private networks** is ticked on the Proxy tab. A list URL that
+points at loopback is refused the same way.
+
 ## How filtering works
 
 **DNS.** Each query is checked against the merged blocklists. Blocking a domain
@@ -151,10 +156,12 @@ verbatim to an upstream resolver, which preserves record types and EDNS options
 bloxy does not need to understand.
 
 **Proxy.** Plain HTTP arrives as absolute-form requests. HTTPS arrives as
-`CONNECT`: bloxy answers the tunnel itself with a minted certificate, then
-filters the requests inside. Hosts on the bypass list, and every host when
-interception is off, are relayed byte-for-byte — use the bypass list for apps
-that pin certificates. Upstream certificates are always verified against the
+`CONNECT`. When interception is on and the host is not bypassed, bloxy answers
+the tunnel itself with a minted certificate, then filters the requests inside.
+When interception is off, or the host is on the bypass list, bloxy dials the
+origin first and answers the tunnel only after that connection exists; the
+bytes are then relayed without inspection. Use the bypass list for apps that
+pin certificates. Upstream certificates are always verified against the
 webpki root store, so interception does not weaken the connection to the
 origin. WebSocket upgrades are relayed through the tunnel.
 
@@ -197,7 +204,12 @@ the interface says so when you save.
   steer clients onto an HTTP/3 endpoint, but a client can still discover one
   from a DNS `HTTPS`/`SVCB` record, which bloxy forwards untouched. Block
   UDP/443 if you need interception to be complete.
-- Upstream DNS is plain UDP. There is no DNS-over-TLS or DNS-over-HTTPS.
+- Upstream DNS is plain UDP and TCP. A query that arrives over TCP is forwarded
+  over TCP so a large answer is not truncated. There is no DNS-over-TLS or
+  DNS-over-HTTPS.
+- The proxy and the list downloader refuse loopback destinations. Reaching a
+  service on `127.0.0.1` through the proxy, including the admin interface, is
+  no longer possible.
 - Responses using a content coding other than gzip, deflate, brotli, or zstd —
   or stacking several of them — pass through without cosmetic filtering.
 - Procedural cosmetic filters (`:has-text()` and friends) are not applied.
@@ -214,7 +226,8 @@ src/
   store/        Store trait, disk and in-memory backends
   state.rs      shared state; hot-swaps the engines on reload
   ca.rs         CA generation and per-host certificate minting
-  dns.rs        DNS listeners, blackhole responses, upstream forwarding
+  dns/          DNS listeners, blackhole responses, upstream forwarding
+  net_guard.rs  outbound destination policy
   domains.rs    domain matching and hosts-file parsing
   filter.rs     uBlock Origin filter matching
   lists.rs      list downloads and caching

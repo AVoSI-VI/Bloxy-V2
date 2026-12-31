@@ -22,6 +22,13 @@ pub(super) async fn forward(
 ) -> Response<ProxyBody> {
     let state = session.proxy.state.clone();
 
+    if super::headers::has_via_token(&req, &state.via_token) {
+        return simple(
+            StatusCode::LOOP_DETECTED,
+            "bloxy refused a request that already passed through this instance",
+        );
+    }
+
     let Some(target) = resolve_target(&req, session.intercepted.as_ref()) else {
         return simple(
             StatusCode::BAD_REQUEST,
@@ -93,7 +100,8 @@ pub(super) async fn forward(
         None
     };
 
-    let outbound = match build_outbound(req, &url, wants_cosmetics, is_websocket) {
+    let outbound = match build_outbound(req, &url, wants_cosmetics, is_websocket, &state.via_token)
+    {
         Ok(outbound) => outbound,
         Err(error) => {
             tracing::debug!(%error, "could not build the upstream request");
@@ -101,12 +109,23 @@ pub(super) async fn forward(
         }
     };
 
+    let timeout = config.limits.connect_timeout();
     let response = match session
         .upstream
-        .send(target.tls, &target.host, target.port, outbound)
+        .send(
+            target.tls,
+            &target.host,
+            target.port,
+            outbound,
+            &state.proxy_policy(),
+            timeout,
+        )
         .await
     {
         Ok(response) => response,
+        Err(crate::net_guard::ConnectFailure::Refused) => {
+            return super::blocked_by_policy(session.as_ref(), &url);
+        }
         Err(error) => {
             tracing::debug!(url = %url, %error, "upstream request failed");
             return simple(StatusCode::BAD_GATEWAY, "bloxy could not reach the origin");
@@ -143,6 +162,7 @@ fn build_outbound(
     url: &str,
     wants_cosmetics: bool,
     is_websocket: bool,
+    via_token: &str,
 ) -> Result<Request<ProxyBody>> {
     let (mut parts, body) = req.into_parts();
 
@@ -155,6 +175,7 @@ fn build_outbound(
 
     // Upgrade requests need Connection and Upgrade to survive the hop.
     strip_hop_by_hop(&mut parts.headers, is_websocket);
+    super::headers::append_via(&mut parts.headers, via_token);
 
     if wants_cosmetics {
         // Pin the response to a coding the rewriter can undo, so an origin
