@@ -9,27 +9,55 @@ let saveTimer = null;
 // A status poll must not replace `config` while an edit is waiting to be saved.
 let configRevision = 0;
 let savedRevision = 0;
+let lastDomains = "";
+let lastDnsLists = "";
+let lastFilterLists = "";
 
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ helpers
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const url = path.startsWith("/api/v1") ? path : `/api/v1${path}`;
+  const response = await fetch(url, options);
   if (!response.ok) {
     let detail = response.statusText;
+    let code = "";
     try {
       const body = await response.json();
-      if (body && body.error) detail = body.error;
+      if (body && body.error) {
+        if (typeof body.error === "string") {
+          detail = body.error;
+        } else {
+          code = body.error.code || "";
+          detail = body.error.message || detail;
+        }
+      }
     } catch (_) {
       /* the body was not JSON; the status text will do */
     }
     // A wrong password is also a 401, and that session is still valid.
     // Only a missing session should cover the page with the login overlay.
-    if (response.status === 401 && detail !== "invalid credentials") showLogin();
-    throw new Error(detail);
+    if (code === "auth.required") showLogin();
+    const error = new Error(detail);
+    error.code = code;
+    throw error;
   }
   return response.status === 204 ? null : response.json();
+}
+
+function setMessage(element, text, isError) {
+  element.textContent = text;
+  element.className = isError ? "error-text" : "hint";
+}
+
+async function withBusy(button, task) {
+  button.disabled = true;
+  try {
+    return await task();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function getPath(object, path) {
@@ -93,7 +121,7 @@ function saveConfig({ immediate = false } = {}) {
       saveTimer = null;
       setSaveState("Saving\u2026", "saving");
       try {
-        const result = await api("/api/config", {
+        const result = await api("/api/v1/config", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(config),
@@ -157,7 +185,7 @@ function applyConfigToForm() {
 async function refreshStatus() {
   let status;
   try {
-    status = await api("/api/status");
+    status = await api("/api/v1/status");
   } catch (error) {
     setSaveState(`Offline: ${error.message}`, "failed");
     return;
@@ -195,9 +223,24 @@ async function refreshStatus() {
   $("ca-fingerprint").textContent = status.ca_fingerprint;
 
   applyConfigToForm();
-  renderDomains();
-  renderLists("dns-lists", status.dns_lists, "dns");
-  renderLists("filter-lists", status.filter_lists, "filtering");
+  const domainsKey = JSON.stringify([
+    status.config.dns.blocked_domains,
+    status.config.dns.allowed_domains,
+  ]);
+  if (domainsKey !== lastDomains) {
+    renderDomains();
+    lastDomains = domainsKey;
+  }
+  const dnsKey = JSON.stringify(status.dns_lists);
+  if (dnsKey !== lastDnsLists) {
+    renderLists("dns-lists", status.dns_lists, "dns");
+    lastDnsLists = dnsKey;
+  }
+  const filterKey = JSON.stringify(status.filter_lists);
+  if (filterKey !== lastFilterLists) {
+    renderLists("filter-lists", status.filter_lists, "filtering");
+    lastFilterLists = filterKey;
+  }
 
   try {
     await checkAuth();
@@ -210,18 +253,16 @@ async function refreshStatus() {
 
 async function refreshLists() {
   const button = $("refresh-lists");
-  button.disabled = true;
   const original = button.textContent;
   button.textContent = "Updating\u2026";
   setSaveState("Downloading lists\u2026", "saving");
 
   try {
-    await api("/api/lists/refresh", { method: "POST" });
+    await withBusy(button, () => api("/api/v1/lists/refresh", { method: "POST" }));
     setSaveState("Lists updated", "saved");
   } catch (error) {
     setSaveState(`Update failed: ${error.message}`, "failed");
   } finally {
-    button.disabled = false;
     button.textContent = original;
     await refreshStatus();
   }
@@ -238,6 +279,7 @@ function wireTabs() {
       for (const panel of document.querySelectorAll(".panel")) {
         panel.classList.toggle("active", panel.id === tab.dataset.panel);
       }
+      syncPolling();
     });
   }
 }
@@ -256,7 +298,7 @@ function wireActions() {
   $("reload-engines").addEventListener("click", async () => {
     setSaveState("Reloading\u2026", "saving");
     try {
-      await api("/api/reload", { method: "POST" });
+      await api("/api/v1/reload", { method: "POST" });
       setSaveState("Reloaded", "saved");
     } catch (error) {
       setSaveState(`Reload failed: ${error.message}`, "failed");
@@ -265,16 +307,31 @@ function wireActions() {
   });
 
   $("clear-events").addEventListener("click", async () => {
-    await api("/api/events", { method: "DELETE" });
+    await api("/api/v1/events", { method: "DELETE" });
     await refreshEvents();
   });
 
+  const stored = localStorage.getItem("bloxy.eventsAutorefresh");
+  if (stored !== null) $("events-autorefresh").checked = stored === "1";
   $("events-autorefresh").addEventListener("change", (event) => {
-    clearInterval(eventsTimer);
-    if (event.target.checked) {
-      eventsTimer = setInterval(refreshEvents, 3000);
-    }
+    localStorage.setItem("bloxy.eventsAutorefresh", event.target.checked ? "1" : "0");
+    syncPolling();
   });
+  document.addEventListener("visibilitychange", syncPolling);
+}
+
+function eventsPanelShown() {
+  return $("events").classList.contains("active");
+}
+
+function syncPolling() {
+  stopPolling();
+  if (document.hidden) return;
+  if ($("login") && !$("login").classList.contains("hidden")) return;
+  statusTimer = setInterval(refreshStatus, 5000);
+  if (eventsPanelShown() && $("events-autorefresh").checked) {
+    eventsTimer = setInterval(refreshEvents, 3000);
+  }
 }
 
 function stopPolling() {
@@ -290,8 +347,7 @@ async function loadInterface() {
   if (state.auth_required && !state.authenticated) return;
   await refreshStatus();
   await refreshEvents();
-  if (statusTimer == null) statusTimer = setInterval(refreshStatus, 5000);
-  if (eventsTimer == null) eventsTimer = setInterval(refreshEvents, 3000);
+  syncPolling();
 }
 
 async function init() {

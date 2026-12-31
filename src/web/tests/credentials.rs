@@ -27,7 +27,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let anonymous = app
         .clone()
         .oneshot(post_json(
-            "/api/auth/password",
+            "/api/v1/auth/password",
             r#"{"current":"long-enough","new":"replacement-password"}"#,
         ))
         .await
@@ -36,11 +36,11 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
 
     for request in [
         post_json(
-            "/api/auth/password",
+            "/api/v1/auth/password",
             r#"{"current":"long-enough","new":"replacement-password"}"#,
         ),
-        post_json("/api/auth/token", ""),
-        delete("/api/auth/token"),
+        post_json("/api/v1/auth/token", ""),
+        delete("/api/v1/auth/token"),
     ] {
         let response = app
             .clone()
@@ -62,7 +62,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .clone()
         .oneshot(with_header(
             post_json(
-                "/api/auth/password",
+                "/api/v1/auth/password",
                 r#"{"current":"not-the-password","new":"replacement-password"}"#,
             ),
             header::COOKIE,
@@ -78,7 +78,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .clone()
         .oneshot(with_header(
             post_json(
-                "/api/auth/password",
+                "/api/v1/auth/password",
                 r#"{"current":"long-enough","new":"short"}"#,
             ),
             header::COOKIE,
@@ -93,7 +93,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
         .clone()
         .oneshot(with_header(
             post_json(
-                "/api/auth/password",
+                "/api/v1/auth/password",
                 &format!(r#"{{"current":"{PASSWORD}","new":"{REPLACEMENT}"}}"#),
             ),
             header::COOKIE,
@@ -105,13 +105,13 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
 
     let dropped = app
         .clone()
-        .oneshot(with_header(get("/api/status"), header::COOKIE, &second))
+        .oneshot(with_header(get("/api/v1/status"), header::COOKIE, &second))
         .await
         .unwrap();
     assert_eq!(dropped.status(), StatusCode::UNAUTHORIZED);
     let kept = app
         .clone()
-        .oneshot(with_header(get("/api/status"), header::COOKIE, &first))
+        .oneshot(with_header(get("/api/v1/status"), header::COOKIE, &first))
         .await
         .unwrap();
     assert_eq!(kept.status(), StatusCode::OK);
@@ -123,7 +123,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let issued = app
         .clone()
         .oneshot(with_header(
-            post_json("/api/auth/token", ""),
+            post_json("/api/v1/auth/token", ""),
             header::COOKIE,
             &first,
         ))
@@ -143,7 +143,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let old_bearer = app
         .clone()
         .oneshot(with_header(
-            get("/api/status"),
+            get("/api/v1/status"),
             header::AUTHORIZATION,
             &format!("Bearer {api_token}"),
         ))
@@ -154,7 +154,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let new_bearer = app
         .clone()
         .oneshot(with_header(
-            get("/api/status"),
+            get("/api/v1/status"),
             header::AUTHORIZATION,
             &format!("Bearer {token}"),
         ))
@@ -165,7 +165,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let revoked = app
         .clone()
         .oneshot(with_header(
-            delete("/api/auth/token"),
+            delete("/api/v1/auth/token"),
             header::COOKIE,
             &first,
         ))
@@ -175,7 +175,7 @@ async fn credential_routes_keep_the_callers_session_and_reject_a_bearer() {
     let after_revoke = app
         .clone()
         .oneshot(with_header(
-            get("/api/status"),
+            get("/api/v1/status"),
             header::AUTHORIZATION,
             &format!("Bearer {token}"),
         ))

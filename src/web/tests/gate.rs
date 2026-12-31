@@ -17,18 +17,22 @@ async fn session_and_bearer_token_pass_the_gate() {
     let ca = app.clone().oneshot(get("/ca.crt")).await.unwrap();
     assert_eq!(ca.status(), StatusCode::OK);
 
-    let status = app.clone().oneshot(get("/api/status")).await.unwrap();
+    let status = app.clone().oneshot(get("/api/v1/status")).await.unwrap();
     assert_eq!(status.status(), StatusCode::UNAUTHORIZED);
     assert!(text(status).await.contains("authentication required"));
 
     let missing = app
         .clone()
-        .oneshot(get("/api/does-not-exist"))
+        .oneshot(get("/api/v1/does-not-exist"))
         .await
         .unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
-    let state = app.clone().oneshot(get("/api/auth/state")).await.unwrap();
+    let state = app
+        .clone()
+        .oneshot(get("/api/v1/auth/state"))
+        .await
+        .unwrap();
     assert_eq!(state.status(), StatusCode::OK);
     let state_body = text(state).await;
     assert!(state_body.contains("\"password_set\":true"));
@@ -37,7 +41,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let wrong = app
         .clone()
         .oneshot(post_json(
-            "/api/auth/login",
+            "/api/v1/auth/login",
             r#"{"password":"not-the-password"}"#,
         ))
         .await
@@ -47,7 +51,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let login = app
         .clone()
         .oneshot(post_json(
-            "/api/auth/login",
+            "/api/v1/auth/login",
             &format!(r#"{{"password":"{PASSWORD}"}}"#),
         ))
         .await
@@ -68,7 +72,7 @@ async fn session_and_bearer_token_pass_the_gate() {
 
     let authed = app
         .clone()
-        .oneshot(with_header(get("/api/status"), header::COOKIE, &cookie))
+        .oneshot(with_header(get("/api/v1/status"), header::COOKIE, &cookie))
         .await
         .unwrap();
     assert_eq!(authed.status(), StatusCode::OK);
@@ -76,7 +80,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let bearer_logout = app
         .clone()
         .oneshot(with_header(
-            post_json("/api/auth/logout", ""),
+            post_json("/api/v1/auth/logout", ""),
             header::AUTHORIZATION,
             &format!("Bearer {api_token}"),
         ))
@@ -87,7 +91,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let bearer = app
         .clone()
         .oneshot(with_header(
-            get("/api/status"),
+            get("/api/v1/status"),
             header::AUTHORIZATION,
             &format!("Bearer {api_token}"),
         ))
@@ -98,7 +102,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let wrong_token = app
         .clone()
         .oneshot(with_header(
-            get("/api/status"),
+            get("/api/v1/status"),
             header::AUTHORIZATION,
             "Bearer bloxy_wrong",
         ))
@@ -109,7 +113,7 @@ async fn session_and_bearer_token_pass_the_gate() {
     let logout = app
         .clone()
         .oneshot(with_header(
-            post_json("/api/auth/logout", ""),
+            post_json("/api/v1/auth/logout", ""),
             header::COOKIE,
             &cookie,
         ))
@@ -126,7 +130,7 @@ async fn session_and_bearer_token_pass_the_gate() {
 
     let after = app
         .clone()
-        .oneshot(with_header(get("/api/status"), header::COOKIE, &cookie))
+        .oneshot(with_header(get("/api/v1/status"), header::COOKIE, &cookie))
         .await
         .unwrap();
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
@@ -141,7 +145,7 @@ async fn auth_required_off_lets_status_through() {
         config.save(&paths.config()).unwrap();
     });
 
-    let status = app.oneshot(get("/api/status")).await.unwrap();
+    let status = app.oneshot(get("/api/v1/status")).await.unwrap();
     assert_eq!(status.status(), StatusCode::OK);
 }
 
@@ -151,7 +155,7 @@ async fn login_without_a_password_is_forbidden() {
 
     let login = app
         .oneshot(post_json(
-            "/api/auth/login",
+            "/api/v1/auth/login",
             r#"{"password":"long-enough"}"#,
         ))
         .await
@@ -170,13 +174,19 @@ async fn tls_enabled_marks_the_session_cookie_secure() {
         config.save(&paths.config()).unwrap();
     });
 
-    let state = text(app.clone().oneshot(get("/api/auth/state")).await.unwrap()).await;
+    let state = text(
+        app.clone()
+            .oneshot(get("/api/v1/auth/state"))
+            .await
+            .unwrap(),
+    )
+    .await;
     assert!(state.contains("\"tls\":true"));
 
     let login = app
         .clone()
         .oneshot(post_json(
-            "/api/auth/login",
+            "/api/v1/auth/login",
             &format!(r#"{{"password":"{PASSWORD}"}}"#),
         ))
         .await
@@ -196,7 +206,7 @@ async fn tls_enabled_marks_the_session_cookie_secure() {
     let logout = app
         .clone()
         .oneshot(with_header(
-            post_json("/api/auth/logout", ""),
+            post_json("/api/v1/auth/logout", ""),
             header::COOKIE,
             cookie,
         ))

@@ -10,9 +10,10 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{hash_password, new_api_token, session, verify_password, MIN_PASSWORD_CHARS};
+use crate::error::Error;
 use crate::state::AppState;
 
-use super::api::ApiError;
+use super::extract::JsonBody;
 use super::guard;
 
 #[derive(Debug, Serialize)]
@@ -52,8 +53,12 @@ pub(super) struct LoginBody {
 pub(super) async fn login(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    Json(body): Json<LoginBody>,
+    body: Result<JsonBody<LoginBody>, Error>,
 ) -> Response {
+    let JsonBody(body) = match body {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
     let ip = addr.ip();
     if let Err(retry_after) = state.auth.lockout.check(ip) {
         tracing::warn!(%ip, "admin login locked out");
@@ -61,7 +66,7 @@ pub(super) async fn login(
     }
 
     let Some(hash) = state.auth.credentials().password_hash else {
-        return ApiError::new(StatusCode::FORBIDDEN, "no admin password is set").into_response();
+        return Error::NoPassword.into_response();
     };
 
     let password = body.password;
@@ -113,14 +118,17 @@ pub(super) async fn change_password(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<PasswordBody>,
+    body: Result<JsonBody<PasswordBody>, Error>,
 ) -> Response {
+    let JsonBody(body) = match body {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
     let ip = addr.ip();
     // Copied before the slow checks so a missing cookie cannot fall through
     // into `clear_except` and drop every session.
     let Some(session_token) = session::cookie_value(&headers).map(str::to_owned) else {
-        return ApiError::new(StatusCode::FORBIDDEN, "this endpoint requires a session")
-            .into_response();
+        return Error::SessionRequired.into_response();
     };
 
     if let Err(retry_after) = state.auth.lockout.check(ip) {
@@ -129,7 +137,7 @@ pub(super) async fn change_password(
     }
 
     let Some(hash) = state.auth.credentials().password_hash else {
-        return ApiError::new(StatusCode::FORBIDDEN, "no admin password is set").into_response();
+        return Error::NoPassword.into_response();
     };
 
     let current = body.current;
@@ -148,7 +156,7 @@ pub(super) async fn change_password(
     }
 
     if body.new.chars().count() < MIN_PASSWORD_CHARS {
-        return ApiError::bad_request(&format!(
+        return Error::invalid_input(format!(
             "password must be at least {MIN_PASSWORD_CHARS} characters"
         ))
         .into_response();
@@ -157,18 +165,17 @@ pub(super) async fn change_password(
     let new_password = body.new;
     let new_hash = match tokio::task::spawn_blocking(move || hash_password(&new_password)).await {
         Ok(Ok(hash)) => hash,
-        Ok(Err(error)) => return ApiError::from(error).into_response(),
+        Ok(Err(error)) => return Error::from(error).into_response(),
         Err(error) => {
             tracing::error!(%error, "password hashing task failed");
-            return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "password change failed")
-                .into_response();
+            return Error::internal("password change failed").into_response();
         }
     };
 
     let mut credentials = state.auth.credentials();
     credentials.password_hash = Some(new_hash);
     if let Err(error) = state.auth.set_credentials(credentials) {
-        return ApiError::from(error).into_response();
+        return Error::from(error).into_response();
     }
     state.auth.sessions.clear_except(&session_token);
     state.auth.lockout.clear(ip);
@@ -184,7 +191,7 @@ pub(super) struct IssuedToken {
 pub(super) async fn create_token(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-) -> Result<Json<IssuedToken>, ApiError> {
+) -> Result<Json<IssuedToken>, Error> {
     let (token, hash) = new_api_token();
     let mut credentials = state.auth.credentials();
     credentials.api_token_hash = Some(hash);
@@ -196,7 +203,7 @@ pub(super) async fn create_token(
 pub(super) async fn revoke_token(
     State(state): State<Arc<AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<StatusCode, Error> {
     let mut credentials = state.auth.credentials();
     credentials.api_token_hash = None;
     state.auth.set_credentials(credentials)?;

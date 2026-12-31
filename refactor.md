@@ -12,9 +12,9 @@ to make the code follow the rules below, remove duplicated code, and fix the cor
 pitfalls, security holes and bottlenecks found in an audit on 2026-12-30, without changing what
 bloxy does except where **Decisions** or the findings tables say so.
 
-Phase 0 is done and is recorded in `history/phase-00-scaffolding.md`. The open work is Phase 1
-under **Phases**. Read **Store seam** under **Architecture** before starting it: every phase
-step cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
+Phases 0 and 4 are done and are recorded in `history/`. The open work is Phase 1 under
+**Phases**. Read **Store seam** under **Architecture** before starting it: every phase step
+cites finding ids (`R1`, `D3`, `S4`, `P1`, `B2`) that are defined there.
 
 Phases 0 to 6 were added on 2026-12-30. Phase 7 was added later the same day, when Josh put
 fixing cosmetic filtering in scope. Phases 8 to 13 were added that day too, when he asked for
@@ -119,6 +119,8 @@ implementing agent may not.
 | admin API paths | Every JSON route moves under `/api/v1`. The old `/api/*` paths are removed with no aliases and answer `404 route.not_found`. `GET /api/v1/healthz` is added. Static assets and `/ca.crt` keep their paths. | asked |
 | error envelope | Every admin API error is `{"error": {"code": "...", "message": "..."}}`, produced by one error type in `src/error.rs`. The web interface branches on `code`, never on `message`. | asked |
 | version | The crate version becomes 0.6.0 in Phase 4, the phase that breaks the API. | default |
+| phase order | Phase 4 landed immediately after Phase 0, in its own commit. `src/error.rs` and `src/web/extract.rs` were pulled forward with it. | asked 2026-12-30 |
+| EXTMPLT.md | Used locally for the Phase 0 templates; not committed. | asked 2026-12-30 |
 | persistence format | Unchanged: `config.json`, `admin-auth.json`, `ca/bloxy-ca.crt`, `ca/bloxy-ca.key`, and `cache/<hash>.txt` under the data directory. An existing 0.5.0 data directory keeps working, including its list cache file names. | default |
 | storage seam | All persistence goes through one `Store` trait in `src/store/`, with `FsStore` (disk) and `MemStore` (tests) and one contract suite run against both. Nothing outside `src/store/` calls `std::fs`. | asked |
 | outbound destinations | The proxy and the list downloader refuse loopback, unspecified, link-local (including `169.254.169.254`), multicast and broadcast addresses, and bloxy's own listeners. Private LAN ranges stay reachable unless `proxy.block_private_networks` is set; it defaults to `false`. The check runs on the resolved address that is then connected to. | asked |
@@ -1210,11 +1212,11 @@ date|2026-12-30
 repo|branch refactor|origin git@github.com:AVoSI-VI/Bloxy-V2.git (read from .git/config; visibility not checked)
 toolchain|rust-version 1.85 in Cargo.toml; CI uses dtolnay/rust-toolchain@stable; local rustc 1.98.1, cargo 1.98.1
 images|none
-deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 and url 2 declared but unused
+deps|requirements in Cargo.toml: tokio 1, hyper 1, hyper-util 0.1, axum 0.8, tower 0.5, rustls 0.23 (ring), tokio-rustls 0.26, rcgen 0.14, hickory-proto 0.26, adblock 0.13 (features embedded-domain-resolver, full-regex-handling), reqwest 0.13, moka 0.12, argon2 0.5, subtle 2, clap 4; thiserror 2 in use; url 2 declared but unused
 lock|some pins read in Cargo.lock: adblock 0.13.3, hyper 1.11.1, hyper-util 0.1.20, rustls 0.23.45, reqwest 0.13.1, hickory-proto 0.26.3, regex 1.13.1, h2 0.4.19, encoding_rs 0.8.41, base64 0.22.1 and 0.23.1
-code|bloxy 0.5.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication
-suite|cargo test --locked (74 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
-phases|0 done|1 (clock, error type, config module, Store seam) not started
+code|bloxy 0.6.0: HTTP/1.1 filtering proxy with TLS interception, DNS blackhole, uBlock Origin filter lists, admin web interface with password and token authentication; JSON API under /api/v1
+suite|cargo test --locked (79 passed on 2026-12-30); cargo fmt; cargo clippy -D warnings; cargo build --release --locked; scripts/check-lines.sh; ci.yml on every push and pull request
+phases|0 and 4 done|1 (clock, config module, Store seam) not started
 ```
 
 Phase 0 measured the baseline: fmt, clippy and 74 tests were clean on this branch. The
@@ -1574,7 +1576,7 @@ The hard limit is 1000; a file that reaches it is split to under 500.
 | `history/auth-plan.md` | 375 |
 | `src/config.rs` | 361 |
 | `src/dns.rs` | 348 |
-| `src/web/assets/app.js` | 308 |
+| `src/web/assets/app.js` | 364 |
 | `src/filter.rs` | 302 |
 
 Planned ceilings, tests included, for files this plan creates or reshapes:
@@ -1653,7 +1655,7 @@ Not decisions. Each is a limit of standing between the browser and the network.
 | event log | A blocked event keeps the full URL, query string included, in memory and shows it in the interface. The log is bounded and behind the admin gate. |
 | session lookup | The session token is looked up in a hash map, not compared in constant time. It is 256 random bits. |
 | edited DNS answers | An HTTPS or SVCB answer with `h3` removed no longer matches its DNSSEC signature. A client that validates signatures itself rejects it; `dns.strip_http3_hints` turns the edit off. |
-| `unverified` | The test suite, `rustfmt` and `clippy` state on this branch, and every item under "From knowledge of the libraries" in **Third-party behaviour**. Each is confirmed in the phase that first depends on it; Phase 0 measures the baseline. |
+| `unverified` | Every item under "From knowledge of the libraries" in **Third-party behaviour**. Each is confirmed in the phase that first depends on it. Phase 0 measured the test, `rustfmt` and `clippy` baseline. |
 
 ### Open: not yet decided by Josh
 
@@ -1669,12 +1671,13 @@ already in one of the lists above, belongs here.
 
 ## Phases
 
-Phase 0 is finished. It has a row here and a file in `history/` holding its plan section as it
-was worked and its progress log.
+Phases 0 and 4 are finished. Each has a row here and a file in `history/` holding its plan
+section as it was worked and its progress log.
 
 | phase | what it covered | record |
 | --- | --- | --- |
 | 0 | scaffolding, CI gates, contract docs, file splits | `history/phase-00-scaffolding.md` |
+| 4 | `/api/v1`, coded errors, web interface | `history/phase-04-api-v1.md` |
 
 The order follows the reuse rule: Phase 0 makes room and adds the gates, Phase 1 builds the
 seams the later phases reuse, Phases 2 to 6 fix findings on top of them, Phases 7 to 17 make
@@ -1689,30 +1692,32 @@ earlier if Josh says so; Phase 20 needs Phase 18. If Josh
 wants them sooner, `P1`, `S3` and `S5` can each be done as a small change on the current code
 before Phase 1; that is a change to this plan and goes through him.
 
-Phase 1 adds the clock, the error type, the `config` module with limits and validation, and the
-`Store` seam, and moves every file access behind it. It builds on the splits of Phase 0. The
-design is in **Store seam** under **Architecture** and **Config validation** under
-**Implementation notes**. It touches every module that reads or writes a file.
+Phase 1 adds the clock, the `config` module with limits and validation, and the
+`Store` seam, and moves every file access behind it. It builds on the splits of Phase 0 and
+the `src/error.rs` already added with Phase 4. The design is in **Store seam** under
+**Architecture** and **Config validation** under **Implementation notes**. It touches every
+module that reads or writes a file.
 
 ### Phase 1: clock, error type, config module, and the Store seam `[ ]`
 
-Files: new `src/clock.rs`, `src/error.rs`, `src/config/mod.rs`, `src/config/limits.rs`,
+Files: new `src/clock.rs`, `src/config/mod.rs`, `src/config/limits.rs`,
 `src/config/validate.rs`, `src/store/mod.rs`, `src/store/fs.rs`, `src/store/mem.rs`,
 `src/store/contract.rs`; changed `src/main.rs`, `src/state.rs`, `src/auth/mod.rs`,
 `src/auth/cli.rs`, `src/auth/session.rs`, `src/auth/lockout.rs`, `src/lists.rs`, `src/ca.rs`,
-`src/stats.rs`, `src/proxy/rewrite/mod.rs`, `src/web/api.rs`, `src/web/auth_api.rs`,
+`src/stats.rs`, `src/error.rs`, `src/proxy/rewrite/mod.rs`, `src/web/api.rs`, `src/web/auth_api.rs`,
 `src/web/guard.rs`, `src/web/testkit.rs`, `docs/api.md`, `docs/deploy.md`, `README.md`; removed
 `src/config.rs`.
 
 Reuse: `config::write_json_atomic` becomes the body of `FsStore::write_atomic`; `Paths` moves
 into `src/store/fs.rs` and stops being public, keeping `cached_list`'s hash; `Config::load`'s
 byte-order-mark handling; `ca::write_private_key` is deleted in favour of `write_atomic`;
-`ApiError` becomes `error::Error`; the `*_at(now)` functions in `session.rs` and `lockout.rs`
+existing `error::Error` gains `StoreError` converting into `store.unavailable` and keeps the
+coded envelope from Phase 4; the `*_at(now)` functions in `session.rs` and `lockout.rs`
 become the only implementations, fed by the clock; `AppState::for_tests`; `thiserror` and
 `url`, already in `Cargo.toml`. No new dependency and no route change.
 
 1. `[ ]` `src/clock.rs` (`R6`): `Clock` with `now() -> Instant` and `now_utc() -> OffsetDateTime`, `SystemClock`, test-only `ManualClock` with `advance`, and `rfc3339(OffsetDateTime)` (`D7`). Give it to `session::Store`, `lockout::Tracker`, `Stats`, `AppState.started`, the list timestamps and certificate validity in `src/ca.rs`. Replace the elapsed-time assertion in the credentials test with a manual clock.
-2. `[ ]` `src/error.rs` (`R4`): one `Error` with a kind per row of the error-code table, each kind giving its status and code; `StoreError` converting into `store.unavailable`. `IntoResponse` still renders `{"error": "<message>"}` in this phase; Phase 4 switches the rendering. Handlers and the gate return it instead of `ApiError` and ad hoc JSON.
+2. `[ ]` `src/error.rs` (`R4`): add any missing kinds from the error-code table and `StoreError` converting into `store.unavailable`. Keep the Phase 4 rendering `{"error": {"code", "message"}}`. Do not restore the string envelope.
 3. `[ ]` `src/config/` (`R5`): move the schema to `mod.rs`; add `LimitsConfig` as `Config.limits` with serde defaults equal to the constants it replaces (the Phase 1 rows of **Configuration**); move the `build` constants to `limits.rs`; add `Config::list_sources()` (`D7`) and use it in `src/main.rs` and `src/state.rs`. Consumers take their limits at construction. Fix the stale doc comment on `cosmetic_filtering` (`P7`).
 4. `[ ]` `Config::validate` (`P7`, `P9`) in `validate.rs` with the rules under **Config validation**, using the `url` crate for list URLs. Call it on startup and in `put_config` and `edit_domain`.
 5. `[ ]` `src/store/` (`R3`, `D2`, `S5`, `P8`): the trait as specified; `FsStore` with `write_atomic` (unique temp name, 0600 at creation for secrets on Unix, `sync_all`, rename), directory creation with `ca/` at 0700, removal of stale temp files and tightening of existing secret files at open, and `load_ca` failing when exactly one CA file exists; `MemStore`.
@@ -1785,33 +1790,6 @@ dependency or route.
 10. `[ ]` Check by hand: start with no password and open the interface (locked page); run `bloxy --set-admin-password` in a second terminal; reload and sign in without restarting. Generate a token in the interface, then confirm `admin-auth.json` still has `password_hash`. Run 20 parallel `curl` logins with a wrong password and count five `401` and fifteen `429`. `curl -H 'Host: evil.example' http://127.0.0.1:8081/api/status` gives `403`. `curl -I http://127.0.0.1:8081/` shows the policy header.
 11. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-03-admin-hardening.md` and add one row to the table under **Phases**.
 12. `[ ]` Commit: `admin: live credentials, race-free lockout, bounded hashing, headers, Host check`.
-
-Phase 4 moves the admin API to `/api/v1` with coded errors and brings the web interface along.
-It builds on `src/error.rs` from Phase 1. The contract is **Interface contract** under
-**Architecture**. It touches `src/web/` and its assets. This is the one phase that breaks
-existing API clients.
-
-### Phase 4: `/api/v1`, error envelope, and the web interface `[ ]`
-
-Files: new `src/web/extract.rs`, `src/web/tests/contract.rs`; changed `src/web/mod.rs`,
-`src/web/api.rs`, `src/web/auth_api.rs`, `src/web/guard.rs`, `src/error.rs`,
-`src/web/assets/app.js`, `src/web/assets/panels.js`, `src/web/assets/auth.js`,
-`src/web/assets/index.html`, `src/web/tests/*.rs`, `src/web/testkit.rs`, `docs/api.md`,
-`README.md`, `Cargo.toml`, `Cargo.lock`.
-
-Reuse: the handlers as they are (only their paths and error rendering change);
-`error::Error`; `api()` in `app.js` as the single place that knows the prefix and the error
-shape; the existing `data-config` binding for new fields. No new dependency.
-
-1. `[ ]` Router (`R4`): one `ROUTES` table (method, path, auth class, handler) builds the router under `/api/v1`; add `GET /api/v1/healthz`; a fallback answers `404 route.not_found` for any other `/api/...` path, including the old ones, and `405 route.method_not_allowed` for a known path with the wrong method.
-2. `[ ]` Errors: `Error`'s `IntoResponse` renders `{"error": {"code", "message"}}`. `src/web/extract.rs` provides the JSON extractor used by every handler; it maps a malformed body, a wrong content type and a failed deserialisation to `400 input.invalid`, and an oversized body to `413 input.too_large`. `API_BODY_LIMIT` is set explicitly.
-3. `[ ]` Interface: `api()` adds the `/api/v1` prefix and reads `error.code` and `error.message`; the login overlay appears on `auth.required` only. Add `withBusy` and `setMessage` and use them in place of the repeated patterns (`D6`).
-4. `[ ]` Interface polling (`P7`): status is polled only while the document is visible; events only while their tab is shown, auto-refresh is ticked and the document is visible; the lists and domain chips are re-rendered only when their data changed; the auto-refresh choice survives signing in again. Correct the hint at `index.html` 182-185: requests for pages advertise gzip, deflate, brotli and zstd.
-5. `[ ]` Tests in `src/web/tests/contract.rs`: one case per row of the endpoint table and one per error code, table-driven; a test that the paths in `ROUTES` and the rows of `docs/api.md` are the same set.
-6. `[ ]` Version and documentation: `Cargo.toml` to `0.6.0` with `Cargo.lock`; rewrite `docs/api.md` for v1; update the `curl` examples and add an upgrade note in `README.md`.
-7. `[ ]` Check by hand: go through every tab of the interface and use each control once; sign out and in; with a token, `curl` `/api/v1/status` (200) and `/api/status` (404 with `route.not_found`); send a config with an unknown key and read the `input.invalid` message in the save indicator; open the browser's network panel, switch to another browser tab for a minute, and confirm no request was sent meanwhile.
-8. `[ ]` Run every applicable check in **How to verify each phase**; update **Status** and **Line budget**; move this phase section (with `[x]`) and its **Progress log** entries into `history/phase-04-api-v1.md` and add one row to the table under **Phases**.
-9. `[ ]` Commit: `api: move the admin API to /api/v1 with coded errors`.
 
 Phase 5 adds the destination policy and makes the DNS server strict. It builds on
 `Config::validate` and the limits of Phase 1. The design is in **Destination policy** under

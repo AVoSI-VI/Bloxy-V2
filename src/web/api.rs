@@ -3,15 +3,17 @@
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::Config;
+use crate::error::Error;
 use crate::lists::ListStatus;
 use crate::state::AppState;
+
+use super::extract::JsonBody;
 
 // ---------------------------------------------------------------- API types
 
@@ -62,10 +64,14 @@ pub(super) struct ConfigSaved {
     restart_required: bool,
 }
 
+pub(super) async fn healthz() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok" }))
+}
+
 pub(super) async fn put_config(
     State(state): State<Arc<AppState>>,
-    Json(config): Json<Config>,
-) -> Result<Json<ConfigSaved>, ApiError> {
+    JsonBody(config): JsonBody<Config>,
+) -> Result<Json<ConfigSaved>, Error> {
     let previous = state.config();
     let restart_required = restart_required(&previous, &config);
 
@@ -151,15 +157,15 @@ pub(super) struct DomainEdit {
 /// the common case does not have to round-trip every setting.
 pub(super) async fn edit_domain(
     State(state): State<Arc<AppState>>,
-    Json(edit): Json<DomainEdit>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+    JsonBody(edit): JsonBody<DomainEdit>,
+) -> Result<Json<serde_json::Value>, Error> {
     let domain = edit
         .domain
         .trim()
         .trim_end_matches('.')
         .to_ascii_lowercase();
     if domain.is_empty() {
-        return Err(ApiError::bad_request("domain must not be empty"));
+        return Err(Error::invalid_input("domain must not be empty"));
     }
 
     let mut config = state.config();
@@ -180,42 +186,6 @@ pub(super) async fn edit_domain(
 
     state.set_config(config).await?;
     Ok(Json(json!({ "ok": true, "domain": domain })))
-}
-
-// --------------------------------------------------------------- error type
-
-pub(super) struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    pub(super) fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-
-    pub(super) fn bad_request(message: &str) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, message)
-    }
-}
-
-impl From<anyhow::Error> for ApiError {
-    fn from(error: anyhow::Error) -> Self {
-        tracing::warn!(%error, "admin request failed");
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: error.to_string(),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.status, Json(json!({ "error": self.message }))).into_response()
-    }
 }
 
 #[cfg(test)]

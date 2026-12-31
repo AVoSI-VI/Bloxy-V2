@@ -44,6 +44,17 @@ pub fn post_json(uri: &str, body: &str) -> Request<Body> {
     )
 }
 
+pub fn put_json(uri: &str, body: &str) -> Request<Body> {
+    with_peer(
+        Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+}
+
 pub fn delete(uri: &str) -> Request<Body> {
     with_peer(
         Request::builder()
@@ -74,7 +85,7 @@ pub async fn login(app: &axum::Router, password: &str) -> String {
     let response = app
         .clone()
         .oneshot(post_json(
-            "/api/auth/login",
+            "/api/v1/auth/login",
             &format!(r#"{{"password":"{password}"}}"#),
         ))
         .await

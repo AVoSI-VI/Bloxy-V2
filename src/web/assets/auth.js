@@ -9,7 +9,7 @@ function showLogin() {
 }
 
 async function checkAuth() {
-  const response = await fetch("/api/auth/state");
+  const response = await fetch("/api/v1/auth/state");
   if (!response.ok) throw new Error("could not read auth state");
   const state = await response.json();
 
@@ -47,26 +47,25 @@ function wireAuth() {
 async function submitLogin(event) {
   event.preventDefault();
   const button = event.submitter || $("login-submit");
-  button.disabled = true;
   $("login-error").textContent = "";
   try {
-    await api("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("login-password").value }),
-    });
+    await withBusy(button, () =>
+      api("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("login-password").value }),
+      }),
+    );
     $("login-password").value = "";
     await loadInterface();
   } catch (error) {
     $("login-error").textContent = error.message;
-  } finally {
-    button.disabled = false;
   }
 }
 
 async function signOut() {
   try {
-    await api("/api/auth/logout", { method: "POST" });
+    await api("/api/v1/auth/logout", { method: "POST" });
   } catch (error) {
     setSaveState(`Sign out failed: ${error.message}`, "failed");
     return;
@@ -82,70 +81,60 @@ async function changePassword(event) {
   const next = $("password-new").value;
   const confirm = $("password-confirm").value;
   if (next !== confirm) {
-    message.textContent = "New passwords do not match.";
-    message.className = "error-text";
+    setMessage(message, "New passwords do not match.", true);
     return;
   }
   if ([...next].length < 8) {
-    message.textContent = "Password must be at least 8 characters.";
-    message.className = "error-text";
+    setMessage(message, "Password must be at least 8 characters.", true);
     return;
   }
 
   const button = event.submitter || $("password-submit");
-  button.disabled = true;
   try {
-    await api("/api/auth/password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        current: $("password-current").value,
-        new: next,
-      }),
+    await withBusy(button, async () => {
+      await api("/api/v1/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current: $("password-current").value,
+          new: next,
+        }),
+      });
     });
     $("password-current").value = "";
     $("password-new").value = "";
     $("password-confirm").value = "";
-    message.textContent = "Password changed. Other sessions were signed out.";
-    message.className = "hint";
+    setMessage(message, "Password changed. Other sessions were signed out.", false);
   } catch (error) {
-    message.textContent = error.message;
-    message.className = "error-text";
-  } finally {
-    button.disabled = false;
+    setMessage(message, error.message, true);
   }
 }
 
 async function generateToken() {
   const button = $("generate-token");
-  button.disabled = true;
   const message = $("token-message");
   try {
-    const issued = await api("/api/auth/token", { method: "POST" });
+    const issued = await withBusy(button, () =>
+      api("/api/v1/auth/token", { method: "POST" }),
+    );
     $("token-value").value = issued.token;
     $("token-once").classList.remove("hidden");
     $("copy-token").textContent = "Copy";
-    message.textContent = "Copy this token now. It will not be shown again.";
-    message.className = "hint";
+    setMessage(message, "Copy this token now. It will not be shown again.", false);
   } catch (error) {
-    message.textContent = error.message;
-    message.className = "error-text";
-  } finally {
-    button.disabled = false;
+    setMessage(message, error.message, true);
   }
 }
 
 async function revokeToken() {
   const message = $("token-message");
   try {
-    await api("/api/auth/token", { method: "DELETE" });
+    await api("/api/v1/auth/token", { method: "DELETE" });
     $("token-value").value = "";
     $("token-once").classList.add("hidden");
-    message.textContent = "API token revoked.";
-    message.className = "hint";
+    setMessage(message, "API token revoked.", false);
   } catch (error) {
-    message.textContent = error.message;
-    message.className = "error-text";
+    setMessage(message, error.message, true);
   }
 }
 

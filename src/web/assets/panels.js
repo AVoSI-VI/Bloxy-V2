@@ -39,7 +39,7 @@ function renderDomainList(elementId, domains, list) {
 async function editDomain(list, action, domain) {
   setSaveState("Saving\u2026", "saving");
   try {
-    await api("/api/domains", {
+    await api("/api/v1/domains", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ list, action, domain }),
@@ -154,7 +154,7 @@ function wireAddList(formId, nameId, urlId, section) {
 async function refreshEvents() {
   let events;
   try {
-    events = await api("/api/events?limit=200");
+    events = await api("/api/v1/events?limit=200");
   } catch (_) {
     return;
   }

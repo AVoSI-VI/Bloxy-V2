@@ -1,7 +1,8 @@
 # Admin API and command line
 
-This is the contract as the code is today. Routes are under `/api`, not `/api/v1`.
-Errors are `{"error": "<message>"}`. A row marked `no test` has no router test yet.
+JSON routes are under `/api/v1`. Errors are `{"error": {"code", "message"}}`.
+A row marked `no test` has no dedicated assertion yet. Later phases add more
+routes and codes; those are listed at the end.
 
 ## Static and public routes
 
@@ -13,49 +14,52 @@ Errors are `{"error": "<message>"}`. A row marked `no test` has no router test y
 | `GET /auth.js` | none | `200` JavaScript | yes |
 | `GET /style.css` | none | `200` CSS | no test |
 | `GET /ca.crt` | none | `200` PEM, `application/x-x509-ca-cert` | yes |
-| `GET /api/auth/state` | none; cookie or bearer is looked at | `200 {auth_required, password_set, authenticated, tls}` | yes |
-| `POST /api/auth/login` | none | `204` and `Set-Cookie` | yes |
+| `GET /api/v1/healthz` | none | `200 {"status":"ok"}` | yes |
+| `GET /api/v1/auth/state` | none; cookie or bearer is looked at | `200 {auth_required, password_set, authenticated, tls}` | yes |
+| `POST /api/v1/auth/login` | none | `204` and `Set-Cookie` | yes |
 
 ## Session-only routes
 
 | method and path | auth | request | success | test |
 | --- | --- | --- | --- | --- |
-| `POST /api/auth/logout` | session | | `204` and a clearing `Set-Cookie` | yes |
-| `POST /api/auth/password` | session | `{current, new}` | `204` | yes |
-| `POST /api/auth/token` | session | | `200 {token}` | yes |
-| `DELETE /api/auth/token` | session | | `204` | yes |
+| `POST /api/v1/auth/logout` | session | | `204` and a clearing `Set-Cookie` | yes |
+| `POST /api/v1/auth/password` | session | `{current, new}` | `204` | yes |
+| `POST /api/v1/auth/token` | session | | `200 {token}` | yes |
+| `DELETE /api/v1/auth/token` | session | | `204` | yes |
 
 ## Session or token
 
 | method and path | auth | request | success | test |
 | --- | --- | --- | --- | --- |
-| `GET /api/status` | session or token | | `200 Status` | yes |
-| `GET /api/config` | session or token | | `200 Config` | no test |
-| `PUT /api/config` | session or token | `Config` | `200 {ok, restart_required}` | no test |
-| `POST /api/reload` | session or token | | `200 {ok}` | no test |
-| `POST /api/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}` | no test |
-| `GET /api/events` | session or token | query `limit`, default 200, capped at 2000 | `200 [Event]` | no test |
-| `DELETE /api/events` | session or token | | `200 {ok}` | no test |
-| `POST /api/domains` | session or token | `{list, action, domain}` | `200 {ok, domain}` | no test |
+| `GET /api/v1/status` | session or token | | `200 Status` | yes |
+| `GET /api/v1/config` | session or token | | `200 Config` | yes |
+| `PUT /api/v1/config` | session or token | `Config` | `200 {ok, restart_required}` | yes |
+| `POST /api/v1/reload` | session or token | | `200 {ok}` | yes |
+| `POST /api/v1/lists/refresh` | session or token | | `200 {ok, dns_lists, filter_lists}` | yes |
+| `GET /api/v1/events` | session or token | query `limit`, default 200, capped at 2000 | `200 [Event]` | yes |
+| `DELETE /api/v1/events` | session or token | | `200 {ok}` | yes |
+| `POST /api/v1/domains` | session or token | `{list, action, domain}` | `200 {ok, domain}` | yes |
 
-Unknown paths are `404`. When `admin.auth_required` is false, protected routes need nothing.
+Old `/api/*` paths answer `404 route.not_found`. A known path with the wrong
+method answers `405 route.method_not_allowed`. Unknown non-API paths stay `404`.
 
-## Error shape and messages
+## Error codes
 
-Handlers that fail return JSON `{"error": "<message>"}`. A body that fails to
-deserialise currently gets axum's plain-text rejection.
-
-| status | message | when | test |
+| status | code | when | test |
 | --- | --- | --- | --- |
-| 401 | `authentication required` | no usable session or token | yes |
-| 401 | `invalid credentials` | wrong password or token | yes |
-| 403 | `this endpoint requires a session` | token or open access on a session-only route | yes |
-| 403 | `no admin password is set` | login or password change before a password exists | yes |
-| 400 | `password must be at least 8 characters` | new password too short | yes |
-| 400 | `domain must not be empty` | `POST /api/domains` with a blank domain | no test |
-| 429 | `too many attempts; try again in N seconds` | lockout; `Retry-After` is set | no test |
-| 500 | `password change failed` | hashing task failed | no test |
-| 500 | the `anyhow` error text | `set_credentials` or similar failed | no test |
+| 400 | `input.invalid` | malformed JSON, wrong content type, unknown key, invalid domain, short password | yes |
+| 401 | `auth.required` | no usable session or token | yes |
+| 401 | `auth.invalid` | wrong password or token | yes |
+| 403 | `auth.session_required` | token or open access on a session-only route | yes |
+| 403 | `auth.no_password` | login before a password exists | yes |
+| 404 | `route.not_found` | unknown `/api/...` path, including old `/api/*` | yes |
+| 405 | `route.method_not_allowed` | known path, wrong method | yes |
+| 413 | `input.too_large` | body over 2 MiB | yes |
+| 429 | `rate.limited` | lockout; `Retry-After` is set | yes |
+| 500 | `internal` | handler failed | no test |
+
+Messages stay human-readable. The interface branches on `code`, never on
+`message`.
 
 ## Command line
 
@@ -66,3 +70,9 @@ deserialise currently gets axum's plain-text rejection.
 | `--log <FILTER>` | `tracing` filter, default `info`; `RUST_LOG` overrides it | | no test |
 | `--set-admin-password` | prompt twice, or read one line when stdin is not a terminal; store the hash; exit | 0, or 1 on mismatch or a rejected password | partial: short password rejected |
 | `--new-api-token` | print a new token on stdout once; store its hash; exit | 0 | partial: token replace |
+
+## Forthcoming
+
+`GET /api/v1/coverage` (Phase 13), `GET /api/v1/metrics` (Phase 21),
+`host.not_allowed` (Phase 3), `auth.busy` (Phase 3), `store.unavailable`
+(Phase 1), `config.conflict` (Phase 21).

@@ -76,12 +76,19 @@ Scripts use a bearer token instead of a password. Generate one from the
 
 The token is printed once and only its SHA-256 is kept, so copy it then. There
 is one token at a time; generating a new one replaces the old one, and the Admin
-tab can revoke it. The token works on every `/api/` route except credential
+tab can revoke it. The token works on every `/api/v1/` route except credential
 management and logout, which need a browser session:
 
 ```sh
-curl -H "Authorization: Bearer bloxy_..." http://127.0.0.1:8081/api/status
+curl -H "Authorization: Bearer bloxy_..." http://127.0.0.1:8081/api/v1/status
 ```
+
+## Upgrade from 0.5.0
+
+The admin JSON API moved from `/api/*` to `/api/v1/*`. The old paths answer
+`404`. Errors are now `{"error": {"code", "message"}}` instead of
+`{"error": "<message>"}`. Scripts and bookmarks that called the old paths
+must be updated. The data directory layout is unchanged.
 
 Two settings on the **Admin** tab control the listener itself, and are also in
 `config.json` under `admin`:
@@ -219,7 +226,8 @@ src/
     mod.rs      router assembly
     assets.rs   static files
     api.rs      admin JSON API
-    auth_api.rs /api/auth/* handlers
+    auth_api.rs /api/v1/auth/* handlers
+    extract.rs  JSON extractor
     guard.rs    require_auth middleware
     serve.rs    accept loop, optional TLS
     assets/     index.html, style.css, app.js, panels.js, auth.js

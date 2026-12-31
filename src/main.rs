@@ -5,6 +5,7 @@ mod ca;
 mod config;
 mod dns;
 mod domains;
+mod error;
 mod filter;
 mod lists;
 mod proxy;

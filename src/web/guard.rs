@@ -5,17 +5,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde_json::json;
 
 use crate::auth::lockout::LOGIN_FAILURE_DELAY;
 use crate::auth::session;
+use crate::error::Error;
 use crate::state::AppState;
-
-use super::api::ApiError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
@@ -59,7 +56,7 @@ pub async fn require_auth(
         return invalid_credentials().await;
     }
 
-    ApiError::new(StatusCode::UNAUTHORIZED, "authentication required").into_response()
+    Error::AuthRequired.into_response()
 }
 
 /// Credential management and logout accept a session cookie and nothing else.
@@ -67,7 +64,7 @@ pub async fn require_session(request: Request, next: Next) -> Response {
     if request.extensions().get::<Identity>() == Some(&Identity::Session) {
         next.run(request).await
     } else {
-        ApiError::new(StatusCode::FORBIDDEN, "this endpoint requires a session").into_response()
+        Error::SessionRequired.into_response()
     }
 }
 
@@ -85,22 +82,10 @@ pub(super) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub(super) fn locked_out(retry_after: Duration) -> Response {
-    let seconds = retry_after.as_secs().max(1);
-    let mut response = (
-        StatusCode::TOO_MANY_REQUESTS,
-        Json(json!({
-            "error": format!("too many attempts; try again in {seconds} seconds"),
-        })),
-    )
-        .into_response();
-    response.headers_mut().insert(
-        header::RETRY_AFTER,
-        HeaderValue::from_str(&seconds.to_string()).expect("retry-after is digits"),
-    );
-    response
+    Error::rate_limited(retry_after).into_response()
 }
 
 pub(super) async fn invalid_credentials() -> Response {
     tokio::time::sleep(LOGIN_FAILURE_DELAY).await;
-    ApiError::new(StatusCode::UNAUTHORIZED, "invalid credentials").into_response()
+    Error::AuthInvalid.into_response()
 }

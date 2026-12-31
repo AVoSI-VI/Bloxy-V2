@@ -192,7 +192,10 @@ mod tests {
     async fn plain_listener_reaches_the_gate() {
         let (addr, _state, _server) = boot(false);
         assert_eq!(status_of(connect(addr).await, "/").await, "200");
-        assert_eq!(status_of(connect(addr).await, "/api/status").await, "401");
+        assert_eq!(
+            status_of(connect(addr).await, "/api/v1/status").await,
+            "401"
+        );
     }
 
     #[tokio::test]
@@ -220,6 +223,6 @@ mod tests {
             .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
             .await
             .unwrap();
-        assert_eq!(status_of(tls, "/api/status").await, "401");
+        assert_eq!(status_of(tls, "/api/v1/status").await, "401");
     }
 }
